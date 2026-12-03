@@ -39,6 +39,7 @@ import type {
   ComposerReference,
   PermissionDecision,
   PermissionRequest,
+  Session,
   SessionArtifactOutput,
   Subagent,
   SubagentStep,
@@ -49,6 +50,10 @@ import { resumeGitSkillImport } from "./app/git-skill-import-job.js";
 import type { GuideStep } from "./app/guide.js";
 import { isEmptyTranscript, landingKey } from "./app/landing.js";
 import { canExportSession } from "./app/session-export.js";
+import { sessionTitle } from "./app/session-title.js";
+import { saveTrajectoryExport } from "./app/trajectory-export.js";
+import { exportShellBridge } from "./app/export-bridge.js";
+import { openTrajectoryExport } from "./api/trajectory.js";
 import { sessionReadOnly, writableAction } from "./app/session-read-only.js";
 import { useIdeaResearches } from "./app/use-idea-researches.js";
 import { useJiuwenReadiness, jwReadyFromBridge, wizardIntroHandled } from "./app/shell-bridge.js";
@@ -1590,6 +1595,31 @@ export function App({ initialToken }: Props) {
     uploading: state.uploading,
   };
 
+  /** Save the Session's trajectory evidence. The file is the API's own export,
+   *  so it says the same thing as the apps/web viewer's download. A cancel is
+   *  not a failure and says nothing. */
+  const exportTrajectory = async (session: Session) => {
+    const title = sessionTitle(session.title);
+    try {
+      const result = await saveTrajectoryExport({
+        sessionTitle: title,
+        fetchExport: (signal) => openTrajectoryExport(client, session.id, signal),
+      });
+      if (!result) return;
+      const token = result.token;
+      const bridge = token === undefined ? null : exportShellBridge();
+      actions.toast(
+        TEXT.trajectory.exported(result.filename),
+        "info",
+        token !== undefined && bridge
+          ? { label: TEXT.researchPackage.openLocation, onSelect: () => { void bridge.showInFolder(token); } }
+          : undefined,
+      );
+    } catch {
+      actions.toast(TEXT.trajectory.failed, "error");
+    }
+  };
+
   // The panel takes the sidebar's place rather than sharing the window with
   // it: the handoff's open-panel frames show the conversation wider by exactly
   // the 296px the task column gives back.
@@ -1635,6 +1665,7 @@ export function App({ initialToken }: Props) {
               if (!canExportSession(session, state.projects, state.inboxProject?.id)) { actions.toast(TEXT.researchPackage.sourceUnavailable, "error"); return; }
               setPackageRequest({ kind: "export", sessionId: session.id, projectId: session.projectId });
             }}
+            onExportTrajectory={exportTrajectory}
             onImportSession={() => setPackageRequest({ kind: "import", projectId: state.inboxProject?.id })}
             activeProjectId={state.activeProjectId}
             activeSessionId={state.sessionId}
