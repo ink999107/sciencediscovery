@@ -983,6 +983,36 @@ describe("trajectory board", () => {
     }
   });
 
+  it("shows the recorded summary of a compacted request", async () => {
+    const compactedInputs = {
+      ...inputs,
+      requests: [{
+        ...inputs.requests[0]!,
+        rows: [
+          { kind: "compacted" as const, text: "summary one", messages: 2, pruned: 1 },
+          { kind: "user" as const, text: "question one", position: 1 },
+        ],
+      }],
+    };
+    const stub = new StubClient().reply(index).reply(compactedInputs);
+    const host = keyboardHost();
+    let view!: ReactTestRenderer;
+    await act(async () => {
+      view = create(<Trajectory client={stub.asClient()} onClose={() => undefined} sessionId="s" title="Demo" />);
+    });
+    try {
+      await settle();
+      await act(async () => { rows(view, "compacted")[0]!.props.onClick(); });
+      await settle();
+      assert.match(markup(view), /summary one/);
+      await act(async () => { buttonWith(view, TEXT.trajectoryView.inspector.content)[0]!.props.onClick(); });
+      assert.match(markup(view), /summary one/);
+    } finally {
+      await act(async () => { view.unmount(); });
+      host.restore();
+    }
+  });
+
   it("unwraps a native prompt by its payload, not the sentence above it", async () => {
     const envelope = 'A message arrived:\n{"source": "tui", "type": "user input", "content": "run it"}';
     const wrappedInputs = {
