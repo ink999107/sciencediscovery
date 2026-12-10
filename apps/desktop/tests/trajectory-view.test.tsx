@@ -989,7 +989,7 @@ describe("trajectory board", () => {
       requests: [{
         ...inputs.requests[0]!,
         rows: [
-          { kind: "compacted" as const, text: "summary one", messages: 2, pruned: 1 },
+          { kind: "compacted" as const, text: "## Primary request and intent\nsummary one", messages: 2, pruned: 1 },
           { kind: "user" as const, text: "question one", position: 1 },
         ],
       }],
@@ -1002,13 +1002,19 @@ describe("trajectory board", () => {
     });
     try {
       await settle();
-      await act(async () => { rows(view, "compacted")[0]!.props.onClick(); });
+      const compactedRow = rows(view, "compacted")[0]!;
+      const rowText = compactedRow.findAll((node) => node.props?.className === "trajectory-text").map((node) => node.children.join("")).join(" ");
+      assert.match(rowText, /summary one/);
+      assert.equal(rowText.includes("## Primary"), false, "the row skips the Markdown heading");
+      await act(async () => { compactedRow.props.onClick(); });
       await settle();
       assert.match(markup(view), /summary one/);
       assert.match(markup(view), new RegExp(TEXT.trajectoryView.compactedRow(2, 1)));
       assert.equal(buttonWith(view, TEXT.trajectoryView.inspector.content)[0]!.props["aria-selected"], true,
         "a compacted row opens on its content");
       assert.match(markup(view), /summary one/);
+      await type(view, "summary one");
+      assert.match(markup(view), /summary one/, "the summary body is searchable");
     } finally {
       await act(async () => { view.unmount(); });
       host.restore();
