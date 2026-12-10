@@ -989,7 +989,7 @@ describe("trajectory board", () => {
       requests: [{
         ...inputs.requests[0]!,
         rows: [
-          { kind: "compacted" as const, text: "## Primary request and intent\nsummary one", messages: 2, pruned: 1 },
+          { kind: "compacted" as const, text: "## Primary request and intent\nsummary one\n## Next step\nlattice", messages: 2, pruned: 1 },
           { kind: "user" as const, text: "question one", position: 1 },
         ],
       }],
@@ -1013,8 +1013,8 @@ describe("trajectory board", () => {
       assert.equal(buttonWith(view, TEXT.trajectoryView.inspector.content)[0]!.props["aria-selected"], true,
         "a compacted row opens on its content");
       assert.match(markup(view), /summary one/);
-      await type(view, "summary one");
-      assert.match(markup(view), /summary one/, "the summary body is searchable");
+      await type(view, "lattice");
+      assert.equal(rows(view, "compacted").length, 1, "a body line outside the row preview is searchable");
     } finally {
       await act(async () => { view.unmount(); });
       host.restore();
