@@ -1005,7 +1005,9 @@ describe("trajectory board", () => {
       await act(async () => { rows(view, "compacted")[0]!.props.onClick(); });
       await settle();
       assert.match(markup(view), /summary one/);
-      await act(async () => { buttonWith(view, TEXT.trajectoryView.inspector.content)[0]!.props.onClick(); });
+      assert.match(markup(view), new RegExp(TEXT.trajectoryView.compactedRow(2, 1)));
+      assert.equal(buttonWith(view, TEXT.trajectoryView.inspector.content)[0]!.props["aria-selected"], true,
+        "a compacted row opens on its content");
       assert.match(markup(view), /summary one/);
     } finally {
       await act(async () => { view.unmount(); });
