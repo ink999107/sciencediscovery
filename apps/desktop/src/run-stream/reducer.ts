@@ -58,6 +58,9 @@ const DEFERRED_EVENT_TYPES: ReadonlySet<string> = new Set([
   "reviewer_checkpoint.updated",
   "session.approval_mode.changed",
   "session.updated", // the sidebar owns the title, not the transcript
+  "run.steered", // the transcript owns the message, not the run fold
+  "run.steer.applied",
+  "run.steer.rejected",
   "workspace.changed",
 ]);
 
@@ -120,7 +123,8 @@ export function reduceRunStream(
       };
 
     case "run.started":
-      return { ...advanced, modelName: event.model.name, runId: event.runId, status: "running" };
+      return { ...advanced, modelName: event.model.name, runId: event.runId, status: "running",
+        ...(event.steerSupported === undefined ? {} : { steerSupported: event.steerSupported }) };
 
     case "assistant.response.started":
       return withStartedResponse(advanced, event.responseId, event.turn);
