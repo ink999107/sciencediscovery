@@ -226,7 +226,7 @@ const FIND_WRITE_OR_EXEC = [
 ];
 
 function decideShell(command: string, input: AutoApprovalInput): AutoApprovalDecision {
-  const argv = tokenizeShell(command);
+  const argv = tokenizeShell(command, input.platform);
   if (!argv || argv.length === 0) {
     return ask("not-proven-read-only", "The command could not be parsed as a single read-only invocation.");
   }
@@ -770,9 +770,10 @@ function resolveOrFallback(resolve: (candidate: string) => string | undefined, c
  *
  * Anything that can compose or expand a command is refused outright rather
  * than interpreted: pipes, lists, redirections, substitutions, subshells,
- * backslashes and unquoted expansions. A rejected line becomes `ask`.
+ * POSIX escape backslashes and unquoted expansions. On Windows a backslash
+ * is a path separator and is kept. A rejected line becomes `ask`.
  */
-export function tokenizeShell(command: string): string[] | undefined {
+export function tokenizeShell(command: string, platform: AutoApprovalPlatform = "linux"): string[] | undefined {
   const argv: string[] = [];
   let current = "";
   let started = false;
@@ -786,7 +787,7 @@ export function tokenizeShell(command: string): string[] | undefined {
     }
     if (quote === '"') {
       if (character === '"') quote = undefined;
-      else if (character === "$" || character === "`" || character === "\\") return undefined;
+      else if (character === "$" || character === "`" || (character === "\\" && platform !== "win32")) return undefined;
       else current += character;
       continue;
     }
@@ -795,7 +796,10 @@ export function tokenizeShell(command: string): string[] | undefined {
       started = true;
       continue;
     }
-    if (";&|$`<>(){}".includes(character) || character === "\\") return undefined;
+    // On Windows a backslash separates path segments, not an escape. A
+    // POSIX-style command still rejects it: the parser cannot tell where a
+    // quoted string ends after an escape.
+    if (";&|$`<>(){}".includes(character) || (character === "\\" && platform !== "win32")) return undefined;
     if (character === " " || character === "\t") {
       if (started) {
         argv.push(current);
