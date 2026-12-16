@@ -18,13 +18,14 @@ import { Markdown } from "../Markdown.js";
 import { formatBytes } from "../app/format-bytes.js";
 import type { ApiClient } from "../api/client.js";
 import type { ToolDetail } from "../app/tool-io.js";
-import { isRetryableRunFailure, type RunFailureSettings } from "../run-failure.js";
+import { isRetryableRunFailure } from "../run-failure.js";
 import { RunFailureCard } from "./RunFailureCard.js";
 import { waitSeconds } from "../permission-summary.js";
 import { TEXT } from "../text.js";
 import { isTerminalRunStatus } from "../run-stream/model.js";
 import type { AssistantTurn as Turn, AutoAuthorizedAction, PermissionEntry, RunStreamState } from "../run-stream/model.js";
 import { openFeedback } from "../feedback/open.js";
+import type { SettingsGroup } from "./SystemSettingsDialog.js";
 import { permissionAskIndex, permissionMatchingKey, refusedPermissions, visiblePermissions } from "../run-stream/permission.js";
 import { subagentTask } from "../run-stream/subagent.js";
 import type {
@@ -549,19 +550,14 @@ function StoppedRunFiles({
   );
 }
 
-/** The settings panes a failure or an unknown-event notice can open. */
-type SettingsTarget = RunFailureSettings | "about";
-
 /** Events this desktop build could not interpret, said in a way the reader can
  *  act on: update first, report if the update did not help, and keep the raw
  *  event types behind the same evidence disclosure the failure card uses. */
 function UnknownEventsCard({
-  onAboutUpdateCheck,
   onOpenSettings,
   run,
 }: {
-  onAboutUpdateCheck?: () => void;
-  onOpenSettings?: (group: SettingsTarget) => void;
+  onOpenSettings?: (group: SettingsGroup) => void;
   run: RunStreamState;
 }) {
   if (run.unknownEvents <= 0) return null;
@@ -570,7 +566,6 @@ function UnknownEventsCard({
   const otherCount = Math.max(0, run.unknownEvents - listed);
   const kindCount = otherCount > 0 ? undefined : kinds.length;
   const summary = TEXT.conversation.unknownEventsSummary(run.unknownEvents, kindCount);
-  const eventTypeLabel = (type: string) => type || TEXT.conversation.unknownEventsUnnamed;
   const sequencesFor = (kind: (typeof kinds)[number]) => [
     kind.firstSequence === undefined ? undefined : TEXT.conversation.unknownEventsFirstSeen(kind.firstSequence),
     kind.lastSequence !== undefined && kind.lastSequence !== kind.firstSequence
@@ -582,7 +577,7 @@ function UnknownEventsCard({
       ...(run.runId === undefined ? [] : [`runId: ${run.runId}`]),
       ...kinds.map((kind) => {
         const sequences = sequencesFor(kind);
-        return `- ${eventTypeLabel(kind.type)} × ${kind.count}${sequences ? ` (${sequences})` : ""}`;
+        return `- ${kind.type} × ${kind.count}${sequences ? ` (${sequences})` : ""}`;
       }),
       ...(otherCount > 0 ? [`- ${TEXT.conversation.unknownEventsOtherEvents(otherCount)}`] : []),
     ].join("\n");
@@ -595,13 +590,13 @@ function UnknownEventsCard({
   };
   return (
     <div className="message assistant run-failure-row unknown-events-row">
-      <section className="run-failure unknown-events-card">
+      <section className="run-failure unknown-events-card" role="status">
         <div className="run-failure-heading">
           <svg aria-hidden="true" className="run-failure-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="12" r="9" />
             <path d="M12 7.5v5m0 4h.01" />
           </svg>
-          <h3><span role="status">{summary}</span></h3>
+          <h3>{summary}</h3>
         </div>
         <p className="run-failure-summary">{TEXT.conversation.unknownEventsGuidance}</p>
         {kinds.length === 0 && otherCount === 0 ? null : (
@@ -610,8 +605,8 @@ function UnknownEventsCard({
             <div className="run-failure-diagnostics">
               <ul className="unknown-events-list">
                 {kinds.map((kind) => (
-                  <li key={kind.type || "(unnamed)"}>
-                    <code>{eventTypeLabel(kind.type)}</code>
+                  <li key={kind.type}>
+                    <code>{kind.type}</code>
                     <span className="unknown-events-count">× {kind.count}</span>
                     {sequencesFor(kind) ? <span className="unknown-events-sequence">{sequencesFor(kind)}</span> : null}
                   </li>
@@ -621,16 +616,9 @@ function UnknownEventsCard({
             </div>
           </details>
         )}
-        <div className="run-failure-actions">
-          {onOpenSettings === undefined && onAboutUpdateCheck === undefined ? null : (
-            <button
-              className="unknown-events-action"
-              onClick={() => {
-                if (onAboutUpdateCheck !== undefined) onAboutUpdateCheck();
-                else onOpenSettings?.("about");
-              }}
-              type="button"
-            >
+        <div className="unknown-events-actions">
+          {onOpenSettings === undefined ? null : (
+            <button className="unknown-events-action" onClick={() => onOpenSettings("about")} type="button">
               {TEXT.conversation.unknownEventsCheckUpdate}
             </button>
           )}
@@ -656,7 +644,6 @@ function UnknownEventsCard({
  *  the fallback for a write no record attributes — follows. */
 function RunStatusLine({
   aboveFiles,
-  onAboutUpdateCheck,
   onPublishArtifact,
   onOpenSettings,
   onRetry,
@@ -664,16 +651,12 @@ function RunStatusLine({
   run,
 }: {
   aboveFiles?: ReactNode;
-  /** Open About and start its update check in one step for the unknown-event notice. */
-  onAboutUpdateCheck?: () => void;
+  onOpenSettings?: (group: SettingsGroup) => void;
   onPublishArtifact?: (path: string, runId: string) => Promise<unknown>;
   /** Re-send the message this run started from, when the failure is one a
    *  second send can clear (#1844). */
   onRetry?: () => void;
   retryBlockedReason?: string;
-  /** Open the settings pane the failure's own sentence names, or About's
-   *  update check for the unknown-event notice. */
-  onOpenSettings?: (group: SettingsTarget) => void;
   run: RunStreamState;
 }) {
   const lines: ReactNode[] = [];
@@ -695,13 +678,12 @@ function RunStatusLine({
         <RunFailureCard
           code={run.error.code}
           message={run.error.message}
-          onOpenSettings={onOpenSettings}
           onRetry={isRetryableRunFailure(run.error.code) ? onRetry : undefined}
           retryBlockedReason={retryBlockedReason}
           timeout={run.error.timeout}
         />
       )}
-      <UnknownEventsCard onAboutUpdateCheck={onAboutUpdateCheck} onOpenSettings={onOpenSettings} run={run} />
+      <UnknownEventsCard onOpenSettings={onOpenSettings} run={run} />
       {/* What ended this run, when an unanswered authorization did (#1765).
           Rendered only for a terminal run: the field is written at the terminal
           transition, and a live run that still carries one would be a record
@@ -1005,12 +987,11 @@ export const AssistantTurns = memo(function AssistantTurns({
   onBranch,
   onRetry,
   retryBlockedReason,
-  onOpenSettings,
-  onAboutUpdateCheck,
   answered,
   client,
   onDecide,
   onOpenArtifactPanel,
+  onOpenSettings,
   onOpenSubagent,
   onOpenTool,
   onOpenWorkspaceFile,
@@ -1036,6 +1017,8 @@ export const AssistantTurns = memo(function AssistantTurns({
   onOpenSubagent?: (id: string) => void;
   /** Open one tool's input or result in the right panel. */
   onOpenTool?: (detail: ToolDetail) => void;
+  /** Open a settings page; the unknown-event notice uses it for About's update check. */
+  onOpenSettings?: (group: SettingsGroup) => void;
   /** Opens the memory card behind a `[alias]` chip in the answer. */
   onReferenceClick?: (reference: ComposerReference) => void;
   /** The aliases the persisted answer cites. The replayed run carries its own
@@ -1069,11 +1052,6 @@ export const AssistantTurns = memo(function AssistantTurns({
   onRetry?: () => void;
   /** Why retrying is not possible right now; the control carries it. */
   retryBlockedReason?: string;
-  /** Open the settings pane a failure's own sentence points at. Absent where
-   *  there is no settings dialog to open, so the sentence stays information. */
-  onOpenSettings?: (group: SettingsTarget) => void;
-  /** Open About and start its update check for the unknown-event notice. */
-  onAboutUpdateCheck?: () => void;
   run: RunStreamState;
   sessionId?: string;
 }) {
@@ -1175,7 +1153,7 @@ export const AssistantTurns = memo(function AssistantTurns({
       <>
         {continued}
         {stalled}
-        <RunStatusLine aboveFiles={written} onAboutUpdateCheck={onAboutUpdateCheck} onOpenSettings={onOpenSettings} onPublishArtifact={onPublishArtifact} onRetry={onRetry} retryBlockedReason={retryBlockedReason} run={run} />
+        <RunStatusLine aboveFiles={written} onOpenSettings={onOpenSettings} onPublishArtifact={onPublishArtifact} onRetry={onRetry} retryBlockedReason={retryBlockedReason} run={run} />
         <RunDuration run={run} />
         {!live && usage ? <div className="answer-tools">{usage}</div> : null}
         {run.terminal ? (
@@ -1253,7 +1231,7 @@ export const AssistantTurns = memo(function AssistantTurns({
           <AutoAuthorizedStrip entries={run.autoAuthorizedActions} />
         </div>
       </div>
-      <RunStatusLine aboveFiles={written} onAboutUpdateCheck={onAboutUpdateCheck} onOpenSettings={onOpenSettings} onPublishArtifact={onPublishArtifact} onRetry={onRetry} retryBlockedReason={retryBlockedReason} run={run} />
+      <RunStatusLine aboveFiles={written} onOpenSettings={onOpenSettings} onPublishArtifact={onPublishArtifact} onRetry={onRetry} retryBlockedReason={retryBlockedReason} run={run} />
       {!live && shown === undefined && !showFinal && usage ? <div className="answer-tools">{usage}</div> : null}
       {run.terminal ? (
         <TurnArtifactStrip

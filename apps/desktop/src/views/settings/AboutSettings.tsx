@@ -36,9 +36,9 @@ import { Group } from "./rows.js";
 import { UpdateCheckRow } from "./UpdateCheckRow.js";
 import "../../styles/about-settings.css";
 
-export function AboutSettings({ autoCheck, onAutoCheck, client }: { autoCheck?: boolean; onAutoCheck?: () => void; client: ApiClient }) {
+export function AboutSettings({ client }: { client: ApiClient }) {
   const state = useBuildIdentity(client);
-  return <AboutSettingsView autoCheck={autoCheck} identity={state.identity} loading={state.loading} onAutoCheck={onAutoCheck} />;
+  return <AboutSettingsView identity={state.identity} loading={state.loading} />;
 }
 
 /** Split from `AboutSettings` so the two data states can be rendered without a
@@ -46,15 +46,11 @@ export function AboutSettings({ autoCheck, onAutoCheck, client }: { autoCheck?: 
  *  answered (the shell, `/health` or neither) is not a state of this page: the
  *  line reads the same whoever gave the version. */
 export function AboutSettingsView({
-  autoCheck,
   identity,
   loading,
-  onAutoCheck,
 }: {
-  autoCheck?: boolean;
   identity: BuildIdentity | null;
   loading: boolean;
-  onAutoCheck?: () => void;
 }) {
   const t = TEXT.settings.about;
   if (loading) {
@@ -69,7 +65,7 @@ export function AboutSettingsView({
   // blank where the reader expects to find it.
   return (
     <div className="about-update">
-      <UpdateCheckRow autoCheck={autoCheck} onAutoCheck={onAutoCheck} version={identity?.appVersion ?? t.unknown} />
+      <UpdateCheckRow version={identity?.appVersion ?? t.unknown} />
     </div>
   );
 }

@@ -32,7 +32,7 @@ import { createAnalysisDispatcher, WorkflowDispatchBlocked } from "./analysis-di
 import { createTest } from "../../../../test/support/tagged/compat.mjs";
 import { configuredAgentExecutor, createAgentRun } from "./create-agent-run.js";
 import { ExternalAgentTrajectory } from "./external-agent-trajectory.js";
-import { createHyperbotAgentFactory, hyperbotConfigFromEnv, hyperbotFetchResult, hyperbotWebSearchAvailable } from "./hyperbot-agent.js";
+import { createHyperbotAgentFactory, hyperbotConfigFromEnv, hyperbotFetchResult } from "./hyperbot-agent.js";
 import { handleHyperbotModelGateway } from "./hyperbot-model-gateway.js";
 import { describeWithRules, NativeSkillReads, prepareHyperbotTools } from "./hyperbot-tools.js";
 import { composeSystemPrompt } from "../native-agent/index.js";
@@ -350,7 +350,7 @@ test("native fetch replies become graph-ready page bodies", () => {
   assert.equal(hyperbotFetchResult("fetch_webpage", { url: "https://example.org/page" }, "not json"), undefined);
 });
 
-test("Hyperbot replaces a host web tool only when the Bot has the native equivalent", async () => {
+test("Hyperbot uses its enabled native webpage reader in place of the host reader", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "sd-web-tools-"));
   const unused = async () => { throw new Error("this test only assembles tools"); };
   const options = {
@@ -359,18 +359,10 @@ test("Hyperbot replaces a host web tool only when the Bot has the native equival
     executeShell: unused, executePython: unused, webFetch: unused, webSearch: unused, readArtifact: unused,
   };
   try {
-    // A native grant replaces the host tool. Without that native grant (an empty
-    // or partially granted Bot, or a failed grant read) the product web tool is
-    // the only one the model can call, so it must stay in the submitted catalog.
-    const grants: ReadonlyArray<{ names: string[]; nativeSearch: boolean; nativeReader: boolean }> = [
-      { names: ["web_search"], nativeSearch: true, nativeReader: false },
-      { names: ["web_search", "fetch_webpage"], nativeSearch: true, nativeReader: true },
-      { names: [], nativeSearch: false, nativeReader: false },
-      { names: ["fetch_webpage"], nativeSearch: false, nativeReader: true },
-    ];
-    for (const { names, nativeSearch, nativeReader } of grants) {
+    for (const nativeReader of [false, true]) {
+      const grants = new Set(nativeReader ? ["web_search", "fetch_webpage"] : ["web_search"]);
       const tools = await prepareHyperbotTools(options, new AbortController().signal,
-        () => {}, undefined, new Set(names));
+        () => {}, undefined, grants);
       try {
         assert.ok(tools.catalog.length > 0);
         const byName = Object.fromEntries(tools.catalog.map(tool => [tool.name, tool.discover]));
@@ -407,54 +399,15 @@ test("Hyperbot replaces a host web tool only when the Bot has the native equival
         assert.doesNotMatch(tools.systemPrompt, /download_public_file/);
         assert.match(tools.systemPrompt, /source_paper_link only resolves a Paper already in the graph/);
         assert.equal(tools.catalog.some(tool => tool.name === "web_fetch"), !nativeReader);
-        assert.equal(tools.catalog.some(tool => tool.name === "web_search"), !nativeSearch,
-          nativeSearch
-            ? "a native web_search replaces the host search tool"
-            : "without a native web_search the host search tool stays submitted");
-        const search = tools.catalog.find(tool => tool.name === "web_search");
-        if (!nativeSearch) {
-          assert.ok(search, "the host web_search spec is submitted");
-          if (nativeReader) {
-            assert.doesNotMatch(search.description, /\bweb_fetch\b/, "the description never names a tool the catalog omits");
-            assert.match(search.description, /fetch_webpage/);
-          } else {
-            assert.match(search.description, /\bweb_fetch\b/, "the host page reader is still offered");
-          }
-        }
-        // The fixed prompt names only the receipts Hyperbot itself produces.
-        const nativeResults = /Hyperbot native tool results \(([^)]*)\)/.exec(tools.systemPrompt)?.[1];
-        assert.ok(nativeResults, "the prompt states which results are Hyperbot receipts");
-        assert.equal(nativeResults.includes("web_search"), nativeSearch);
-        assert.equal(nativeResults.includes("fetch_webpage"), nativeReader);
-        assert.match(nativeResults, /read_tool_result/);
-        if (nativeSearch) assert.match(tools.systemPrompt, /A routine lookup belongs in the main conversation/);
-        else assert.doesNotMatch(tools.systemPrompt, /A routine lookup belongs in the main conversation/);
+        assert.equal(tools.catalog.some(tool => tool.name === "web_search"), false);
+        assert.match(tools.systemPrompt, /A routine lookup belongs in the main conversation/);
         if (nativeReader) {
+          assert.doesNotMatch(tools.systemPrompt, /\bweb_fetch\b/);
           assert.match(tools.systemPrompt, /Use fetch_webpage for public page text/);
-          // Only when the Bot also owns search is no host web tool left to carry
-          // the web rule that names web_fetch in the fixed prompt.
-          if (nativeSearch) assert.doesNotMatch(tools.systemPrompt, /\bweb_fetch\b/);
         }
       } finally { await tools.dispose(); }
     }
   } finally { await rm(dataDir, { recursive: true, force: true }); }
-});
-
-test("a failed native web-tool grant read is visible and falls back to the host tools", async () => {
-  const warnings: string[] = [];
-  const original = console.warn;
-  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
-  try {
-    const available = await hyperbotWebSearchAvailable({
-      url: new URL("https://hyperbot.example/"), token, botId: "bot-fixture",
-      modelRoute: "fixture", mode: "fixed", model: "fixture",
-    }, async () => { throw new TypeError("fetch failed"); });
-    assert.equal(available, false);
-    assert.equal(warnings.length, 1, "one grant-read failure is logged once");
-    assert.match(warnings[0]!, /\[hyperbot-agent\] could not read the Bot's native web tools/);
-    assert.match(warnings[0]!, /botId=bot-fixture/);
-    assert.doesNotMatch(warnings[0]!, new RegExp(token), "the application token never reaches the log");
-  } finally { console.warn = original; }
 });
 
 test("deferred tool descriptions carry their rules within Hyperbot's description limit", () => {

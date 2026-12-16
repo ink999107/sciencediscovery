@@ -1066,7 +1066,6 @@ export const ZH = {
       ? `当前版本跳过 ${count} 个不支持的事件（${kinds} 种类型）。`
       : `当前版本跳过 ${count} 个不支持的事件。`,
     unknownEventsGuidance: "这可能是因为服务端版本较新，请升级桌面端后重试；如果升级后仍未解决，请提交反馈。",
-    unknownEventsUnnamed: "未命名事件",
     unknownEventsCheckUpdate: "检查更新",
     unknownEventsFeedback: "提交反馈",
     unknownEventsDetails: "查看事件详情",
@@ -1224,7 +1223,7 @@ export const ZH = {
   /** The welcome page a session starts on: the wordmark, the three ways in,
    *  and the starter prompts behind each of them. */
   landing: {
-    tagline: "科学探索更高效",
+    tagline: "科学探索 更高效",
     placeholder: "有什么需要我帮忙的…",
     /** The ✕ on the category chip inside the composer. */
     clearCategory: "取消分类",
@@ -3503,8 +3502,6 @@ export const ZH = {
     "hyperbot-unconfigured": "当前版本运行在 Hyperbot 后端上，但连接信息还不完整，消息无法运行。请打开 设置 › Hyperbot 连接，补全缺少的项后重新发送。",
     unknown: "任务未能完成，运行已停止。建议重试；若再次失败，请展开技术详情排查原因。",
     retry: "重试",
-    /** 卡片上的设置入口：按钮的名字就是目的地的名字，不另写一句。 */
-    openSettings: (label: string) => `去设置 › ${label}`,
     retryBlockedRunning: "当前有运行正在进行，结束后再重试。",
     retryBlockedReadOnly: "只读会话不能重新发送消息。",
     retryBlockedNoModel: "当前没有可用模型，先在设置中添加模型再重试。",

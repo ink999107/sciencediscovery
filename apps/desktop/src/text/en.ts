@@ -1046,7 +1046,6 @@ export const EN: Text = {
       ? `This version skipped ${count} unsupported ${count === 1 ? "event" : "events"} (${kinds} types).`
       : `This version skipped ${count} unsupported ${count === 1 ? "event" : "events"}.`,
     unknownEventsGuidance: "This usually means the server is newer. Update the desktop app and try again; if the issue persists after updating, please send feedback.",
-    unknownEventsUnnamed: "(unnamed event)",
     unknownEventsCheckUpdate: "Check for updates",
     unknownEventsFeedback: "Send feedback",
     unknownEventsDetails: "View event details",
@@ -3453,9 +3452,6 @@ export const EN: Text = {
     "hyperbot-unconfigured": "This build runs on Hyperbot, but its connection is incomplete, so the message could not run. Open Settings › Hyperbot connection, fill in the missing fields and send the message again.",
     unknown: "The task stopped before it could finish. Retry; if it fails again, open the technical details to investigate.",
     retry: "Retry",
-    /** The card's settings control: the button is named after its destination,
-     *  not given a sentence of its own. */
-    openSettings: (label: string) => `Open Settings › ${label}`,
     retryBlockedRunning: "A run is in progress; retry when it ends.",
     retryBlockedReadOnly: "This transcript is read-only, so a message cannot be sent again.",
     retryBlockedNoModel: "No model is available; add one in Settings and retry.",

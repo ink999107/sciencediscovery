@@ -40,13 +40,12 @@ function turn(overrides: Partial<AssistantTurn> = {}): AssistantTurn {
 
 function render(
   run: Partial<RunStreamState>,
-  options: { onAboutUpdateCheck?: () => void; onOpenSettings?: (group: string) => void; onPublishArtifact?: (path: string, runId: string) => Promise<void> } = {},
+  options: { onOpenSettings?: (group: string) => void; onPublishArtifact?: (path: string, runId: string) => Promise<void> } = {},
   usage?: React.ReactNode,
 ): string {
   return renderToStaticMarkup(
     <AssistantTurns
       client={client}
-      onAboutUpdateCheck={options.onAboutUpdateCheck}
       onDecide={() => Promise.resolve()}
       onOpenSettings={options.onOpenSettings}
       onPublishArtifact={options.onPublishArtifact}
@@ -1336,48 +1335,6 @@ describe("unknown run events explain themselves and offer a next step", () => {
       assert.match(seeds[0]?.diagnostics ?? "", /run\.steered × 2 \(首次 #12 · 最近 #18\)/u);
     } finally {
       unsubscribe();
-      await act(async () => { view.unmount(); });
-    }
-  });
-
-  it("localizes unnamed events and accounts for entries beyond the type cap", () => {
-    const html = render({
-      ...base,
-      unknownEventKinds: [{ count: 1, type: "" }],
-      unknownEvents: 3,
-    }, { onOpenSettings });
-    assert.match(html, /<code>未命名事件<\/code>/u);
-    assert.match(html, /另有 2 个其它类型的事件/u);
-  });
-
-  it("starts About's update check directly when the callback is available", async () => {
-    const settings: string[] = [];
-    const checks: string[] = [];
-    let view!: ReactTestRenderer;
-    try {
-      await act(async () => {
-        view = create(
-          <AssistantTurns
-            client={client}
-            onAboutUpdateCheck={() => checks.push("check")}
-            onDecide={() => Promise.resolve()}
-            onOpenSettings={(group) => settings.push(group)}
-            run={{
-              ...emptyRunStream(),
-              ...base,
-              modelName: "m",
-              unknownEventKinds: [{ count: 1, type: "run.steered" }],
-              unknownEvents: 1,
-            }}
-            sessionId="s1"
-          />,
-        );
-      });
-      const update = view.root.findAllByType("button").find((node) => node.children.includes("检查更新"));
-      await act(async () => { update!.props.onClick(); });
-      assert.deepEqual(checks, ["check"]);
-      assert.deepEqual(settings, [], "the direct check path does not need the navigation fallback");
-    } finally {
       await act(async () => { view.unmount(); });
     }
   });

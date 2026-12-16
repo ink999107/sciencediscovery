@@ -92,13 +92,12 @@ const STREAMED_ELSEWHERE: ReadonlySet<string> = new Set(["tool.output"]);
  *  transcript's state without limit. */
 const MAX_UNKNOWN_EVENT_KINDS = 32;
 const MAX_UNKNOWN_EVENT_TYPE_LENGTH = 80;
+const UNNAMED_EVENT = "(unnamed event)";
 
 function unknownEventType(event: RunStreamEvent): string {
   const raw = (event as { type?: unknown }).type;
   const text = typeof raw === "string" ? raw.trim() : "";
-  // Keep the placeholder language-neutral in state; the transcript maps an
-  // empty type to its localized "unnamed event" label.
-  return text ? text.slice(0, MAX_UNKNOWN_EVENT_TYPE_LENGTH) : "";
+  return text ? text.slice(0, MAX_UNKNOWN_EVENT_TYPE_LENGTH) : UNNAMED_EVENT;
 }
 
 function recordUnknownEvent(state: RunStreamState, type: string, sequence?: number): RunStreamState {

@@ -108,10 +108,6 @@ interface Props {
   onShowGuide: () => void;
   /** See `ModelSettings.signedIn`: the credits model is unavailable without it. */
   signedIn: boolean;
-  /** A one-shot request from another surface to run About's update check. */
-  aboutAutoCheck?: boolean;
-  /** Clears that request once About has handled it. */
-  onAboutAutoCheck?: () => void;
   state: WorkspaceState;
 }
 
@@ -125,8 +121,6 @@ interface Props {
  * its own fields as they are left.
  */
 export function SystemSettingsDialog({
-  aboutAutoCheck,
-  onAboutAutoCheck,
   onTrySpecialist,
   actions,
   client,
@@ -250,7 +244,7 @@ export function SystemSettingsDialog({
       case "general":
         return <GeneralSettings onShowGuide={onShowGuide} />;
       case "about":
-        return <AboutSettings autoCheck={aboutAutoCheck} client={client} onAutoCheck={onAboutAutoCheck} />;
+        return <AboutSettings client={client} />;
       case "memory":
         return <MemorySettings client={client} />;
       case "models":

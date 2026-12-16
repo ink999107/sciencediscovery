@@ -51,7 +51,7 @@ import type { RunStreamState } from "../run-stream/model.js";
 import { hasReplayContent, placeReplays, type RunReplay } from "../run-stream/replay.js";
 import { allSubagents } from "../run-stream/model.js";
 import { TEXT } from "../text.js";
-import { coalesceTimeoutNotices, type RunFailureSettings } from "../run-failure.js";
+import { coalesceTimeoutNotices } from "../run-failure.js";
 import { RunFailureCard } from "./RunFailureCard.js";
 import { retryAnchorContent } from "./retry-prompt.js";
 import { AnswerBlock, AssistantAvatar, AssistantTurns } from "./AssistantTurn.js";
@@ -69,8 +69,6 @@ import type { SettingsGroup } from "./SystemSettingsDialog.js";
 
 interface Props {
   onOpenConfigurationSettings?: (group: SettingsGroup) => void;
-  /** Open About and start its update check in one step. */
-  onAboutUpdateCheck?: () => void;
   onBranch?: (messageId: string) => void;
   onConfigurationChange?: (request: DesktopConfigurationRequest) => void;
   configurationReadOnly?: boolean;
@@ -175,15 +173,10 @@ const HIDDEN_NOTICE_KINDS: ReadonlySet<string> = new Set(["review_notice", "revi
  * streaming: that echo has no `ChatMessage` of its own yet, so only the two
  * fields read here are required.
  */
-function NoticeRow({ message, onOpenSettings }: {
-  message: Pick<ChatMessage, "content" | "kind"> & Partial<Pick<ChatMessage, "timeout">>;
-  /** A persisted timeout notice is still the same class: its sentence names the
-   *  timeout setting, so it gets the same door when this surface has one. */
-  onOpenSettings?: (group: RunFailureSettings) => void;
-}) {
+function NoticeRow({ message }: { message: Pick<ChatMessage, "content" | "kind"> & Partial<Pick<ChatMessage, "timeout">> }) {
   const label = message.kind ? (TEXT.conversation.notices[message.kind] ?? message.kind) : "";
   if (message.kind === "timeout_notice") {
-    return <RunFailureCard code="timeout" scope="notice" message={message.content} onOpenSettings={onOpenSettings} timeout={message.timeout} />;
+    return <RunFailureCard code="timeout" scope="notice" message={message.content} timeout={message.timeout} />;
   }
   return (
     <div className="message assistant is-notice">
@@ -264,7 +257,6 @@ function MessageRow({
   answered,
   message,
   onBranch,
-  onOpenSettings,
   onReferenceClick,
   uploads,
   workspaceMedia,
@@ -273,7 +265,6 @@ function MessageRow({
   answered?: boolean;
   message: ChatMessage;
   onBranch?: () => void;
-  onOpenSettings?: (group: RunFailureSettings) => void;
   onReferenceClick?: (reference: ComposerReference) => void;
   uploads?: readonly UploadedFile[];
   /** The Session workspace a stored answer's images and file links read. */
@@ -297,7 +288,7 @@ function MessageRow({
   // checkpoint never reaches here — the transcript draws `ReviewCard` for it
   // above — so the second kind in the set is a guard for any other entry point.
   if (message.kind !== undefined && HIDDEN_NOTICE_KINDS.has(message.kind)) return null;
-  if (message.kind && message.kind !== "message") return <NoticeRow message={message} onOpenSettings={onOpenSettings} />;
+  if (message.kind && message.kind !== "message") return <NoticeRow message={message} />;
   if (message.role === "user") return <UserRow content={message.content} files={uploads} workspaceMedia={workspaceMedia} />;
   return (
     <div className="message assistant">
@@ -439,7 +430,6 @@ function rememberScroll(id: string, offset: number, stick: boolean) {
  */
 export function Conversation({
   onOpenConfigurationSettings,
-  onAboutUpdateCheck,
   onBranch,
   onConfigurationChange,
   configurationReadOnly = false,
@@ -882,7 +872,6 @@ export function Conversation({
                   answered={answeredAfter[index]}
                   message={message}
                   onBranch={onBranch && message.role === "assistant" ? () => onBranch(message.id) : undefined}
-                  onOpenSettings={onOpenConfigurationSettings}
                   onReferenceClick={referenceClick}
                   uploads={uploads.byMessage.get(message.id)}
                   workspaceMedia={workspaceMedia}
@@ -902,7 +891,7 @@ export function Conversation({
                   onPreviewArtifact={onPreviewArtifact}
                   onPublishArtifact={onPublishArtifact}
                   onOpenSubagent={onOpenSubagent}
-                  onAboutUpdateCheck={onAboutUpdateCheck}
+                  onOpenSettings={onOpenConfigurationSettings}
                   onOpenTool={onOpenTool}
                   onReferenceClick={referenceClick}
                   // The answer being replaced is the message whose chips the
@@ -910,7 +899,6 @@ export function Conversation({
                   // `[alias]` tokens in the reconstructed text links.
                   references={message.references}
                   run={replacement}
-                  onOpenSettings={onOpenConfigurationSettings}
                   onRetry={retryFor(replacement.runId)}
                   retryBlockedReason={retryBlockedReason}
                   onBranch={onBranch ? () => onBranch(message.id) : undefined}
@@ -936,11 +924,10 @@ export function Conversation({
                   onPreviewArtifact={onPreviewArtifact}
                   onPublishArtifact={onPublishArtifact}
                   onOpenSubagent={onOpenSubagent}
-                  onAboutUpdateCheck={onAboutUpdateCheck}
+                  onOpenSettings={onOpenConfigurationSettings}
                   onOpenTool={onOpenTool}
                   onReferenceClick={referenceClick}
                   run={replay.state}
-                  onOpenSettings={onOpenConfigurationSettings}
                   onRetry={retryFor(replay.runId)}
                   retryBlockedReason={retryBlockedReason}
                   sessionId={detail?.id}
@@ -965,11 +952,10 @@ export function Conversation({
             onPreviewArtifact={onPreviewArtifact}
             onPublishArtifact={onPublishArtifact}
             onOpenSubagent={onOpenSubagent}
-            onAboutUpdateCheck={onAboutUpdateCheck}
+            onOpenSettings={onOpenConfigurationSettings}
             onOpenTool={onOpenTool}
             onReferenceClick={referenceClick}
             run={replay.state}
-            onOpenSettings={onOpenConfigurationSettings}
             onRetry={retryFor(replay.runId)}
             retryBlockedReason={retryBlockedReason}
             sessionId={detail?.id}
@@ -979,7 +965,7 @@ export function Conversation({
             the client sent on its own is not the reader's bubble even for the
             length of the turn, so the pending echo carries its kind. */}
         {pending ? (pending.kind !== undefined && pending.kind !== "message"
-          ? <NoticeRow message={{ content: pending.content, kind: pending.kind }} onOpenSettings={onOpenConfigurationSettings} />
+          ? <NoticeRow message={{ content: pending.content, kind: pending.kind }} />
           : <UserRow content={pending.content} files={uploads.trailing} workspaceMedia={workspaceMedia} />) : null}
         {/* A queued turn begins before its question is a message: the hand-off
             replays the run's own `run.queued` snapshot, which carries the
@@ -1008,11 +994,10 @@ export function Conversation({
             onPreviewArtifact={onPreviewArtifact}
             onPublishArtifact={onPublishArtifact}
             onOpenSubagent={onOpenSubagent}
-            onAboutUpdateCheck={onAboutUpdateCheck}
+            onOpenSettings={onOpenConfigurationSettings}
             onOpenTool={onOpenTool}
             onReferenceClick={referenceClick}
             run={visibleRun}
-            onOpenSettings={onOpenConfigurationSettings}
             onRetry={retryFor(visibleRun.runId, pending !== undefined
               && (pending.kind === undefined || pending.kind === "message") ? pending.content : undefined)}
             retryBlockedReason={retryBlockedReason}

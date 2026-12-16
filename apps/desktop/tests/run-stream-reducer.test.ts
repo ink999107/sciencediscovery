@@ -439,7 +439,7 @@ test("the unknown-event summary stays bounded and normalizes malformed type name
   }
   assert.equal(state.unknownEvents, 42);
   assert.equal(state.unknownEventKinds.length, 32);
-  assert.equal(state.unknownEventKinds[0]!.type, "");
+  assert.equal(state.unknownEventKinds[0]!.type, "(unnamed event)");
   assert.equal(state.unknownEventKinds[1]!.type.length, 80);
   // Repeated types still update their existing row once the cap is reached.
   state = reduceRunStream(state, { type: "future.0" } as RunStreamEvent, 99);

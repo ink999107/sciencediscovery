@@ -511,6 +511,12 @@
  * run carries the same control on its divider line. Unknown-event notices use
  * the same card language, with the warning tone in place of a failure. */
 .unknown-events-card .run-failure-heading { color: var(--warning); }
+.unknown-events-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
 .unknown-events-list {
   margin: 0;
   padding: 0;
@@ -540,14 +546,8 @@
   color: var(--text-hint);
   font-variant-numeric: tabular-nums;
 }
-.run-failure-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
+.run-failure-actions { margin-top: 12px; }
 .run-failure-retry,
-.run-failure-settings,
 .status-divider-retry,
 .unknown-events-action {
   height: 26px;
@@ -562,14 +562,12 @@
   cursor: pointer;
 }
 .run-failure-retry:hover:not(:disabled),
-.run-failure-settings:hover:not(:disabled),
 .status-divider-retry:hover:not(:disabled),
 .unknown-events-action:hover:not(:disabled) { background: var(--surface-hover); }
 .run-failure-retry:disabled,
 .status-divider-retry:disabled,
 .unknown-events-action:disabled { opacity: .5; cursor: default; }
 .run-failure-retry:focus-visible,
-.run-failure-settings:focus-visible,
 .status-divider-retry:focus-visible,
 .unknown-events-action:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .status-divider-actions { display: flex; justify-content: center; margin-top: 6px; }
