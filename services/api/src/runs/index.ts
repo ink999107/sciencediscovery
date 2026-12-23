@@ -41,7 +41,7 @@ import { CONFIGURATION_CONNECTOR_DISCOVERY_INSTRUCTIONS } from "../configuration
 import { randomUUID } from "node:crypto";
 import { Type } from "typebox";
 import type { AgentTool } from "@sciencediscovery/tools";
-import { effectivePermissionWaitMs, isEvidenceSessionReadOnly, isProvisionalSessionTitle, neverAutoApproves, PermissionWaitExpiredError, specialistCapabilityAccess } from "@sciencediscovery/schema";
+import { effectivePermissionWaitMs, isEvidenceSessionReadOnly, isProvisionalSessionTitle, PermissionWaitExpiredError, specialistCapabilityAccess } from "@sciencediscovery/schema";
 import type { ExternalPermissionWait } from "@sciencediscovery/schema";
 import { specialistToolAllowlist } from "../specialist-runtime/config.js";
 import { pluginEnabled } from "@sciencediscovery/plugin-sdk";
@@ -235,7 +235,7 @@ import {
 } from "../agent-run/chat-timing.js";
 import { createConfigurationAgentTools } from "../configuration/agent-tools.js";
 import { runMainRequestExecution, runSubagentTask } from "../agent-run/orchestrators.js";
-import { createIdleDeadlineReporter, lazyExternalWait } from "./idle-deadline.js";
+import { createIdleDeadlineReporter } from "./idle-deadline.js";
 import { assertPlanningEvidence, deliveredReferences, evidenceConflict, researchProgress } from "../agent-run/research-progress.js";
 import { assertDeliveryCheck, implementationFiles, prepareAnalysisDelivery, researchRoleContext, sealAnalysisBundle } from "../agent-run/analysis-delivery.js";
 import { createAnalysisDispatcher, createDispatchFailureGuard } from "../agent-run/analysis-dispatch.js";
@@ -2042,11 +2042,9 @@ async function executeAgentRun(
     readAuthorization: (authorizationId) => store.getPermissionAuthorization(authorizationId),
     // Record decisions JiuwenSwarm already made without a local wait limit.
     // The ScienceDiscovery web broker still owns per-query and per-host approval in product-tool mode.
-    // The never-auto-approve actions stay with our own card flow even then: a backend answering for the user is
-    // exactly the blanket approval the directory grant must not accept.
     requestPermission: routeSpecialistPermissions(
       (action, resource, summary, context) => approvalsByJiuwenSwarm && action !== "direct_code" && action !== "sandbox_network"
-        && context?.description?.kind !== "web" && !neverAutoApproves(action)
+        && context?.description?.kind !== "web"
         ? store.authorizeByJiuwenSwarm(sessionId, action, resource, context)
         : store.requestPermission(sessionId, action, resource, summary, withWaitLimit(context)),
       (action, resource, summary, context) => store.requestPermission(sessionId, action, resource, summary, withWaitLimit(context)),
@@ -2469,14 +2467,13 @@ async function executeAgentRun(
     } : {}),
     ...(() => {
       // The capability decides for itself whether it exists this turn; the run
-      // loop neither knows its dependencies nor forwards them. `mainExecution`
-      // is assigned after these options are built, so the wait hook must read
-      // it lazily; a snapshot would leave the evolve probe unpaused (#1630).
+      // loop neither knows its dependencies nor forwards them.
+      const turnExecution = mainExecution;
       const runtime = evolve?.({
         thinkingMode: settingsSnapshot.thinkingMode,
         thinkingEffort: settingsSnapshot.thinkingEffort,
         approvalMode: session.approvalMode,
-        beginExternalWait: lazyExternalWait(() => mainExecution),
+        beginExternalWait: turnExecution ? () => turnExecution.beginExternalWait() : undefined,
         emit,
         modelId: selectedModel.id,
         sessionId,

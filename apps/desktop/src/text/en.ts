@@ -68,10 +68,6 @@ const PERMISSION_DESCRIPTIONS: PermissionDescriptionRenderers = {
     `Sandbox network on ${runnerId} for this Agent run: ${hosts.join(", ")}. Purpose: ${purpose}.`
     + ` Approval adds these hosts to the allowed domains of the single execution that uses that authorization, without editing the configured allowlist; allowing the same hosts again later in this Agent run stops the card from reappearing.`
     + ` Deny blocks only this sandbox channel: the configured allowlist is unchanged, and direct host execution is not subject to the sandbox network policy.`,
-  directory: ({ paths, purpose, runnerId }) =>
-    `Mount host directories read-only into the sandbox on ${runnerId} for this Agent run: ${paths.join(", ")}. Purpose: ${purpose}.`
-    + ` Approval applies only to the single execution that uses this authorization: readable inside the sandbox, never writable (writes fail), and no global setting changes.`
-    + ` Deny keeps the status quo: these paths stay invisible to the sandbox.`,
   environment: ({ environmentId, language, manager, name, operation, runnerId }) => {
     const runner = runnerId ? ` on Runner ${runnerId}` : "";
     switch (operation) {
@@ -440,39 +436,6 @@ export const EN: Text = {
     confirm: "Confirm",
     cancel: "Cancel",
     export: "Export",
-  },
-
-  localContext: {
-    addContext: "Add context",
-    menuLabel: "Add context",
-    files: "Files",
-    filesHint: "Choose local files as read-only context (not copied into the Session workspace).",
-    folder: "Folder",
-    folderHint: "Choose a local folder, list its files, and tick the entries to add.",
-    noShell: "This surface cannot reach the local file manager. Use the desktop app.",
-    readOnlyNote: "Local paths are referenced in place and are not copied into the Session workspace; session-level read-only mount enforcement is still pending (#1767), so sandbox-enforced read-only is not claimed yet.",
-    /** Windows (provider=none) cannot enforce read-only, so the UI says so. */
-    windowsReadOnly: "Commands on Windows have no operating-system sandbox isolation, so read-only cannot be enforced; only reference files and folders you trust.",
-    pickFailed: "The selected path could not be read. Try again.",
-    folderListFailed: "The folder contents could not be listed.",
-    folderEmpty: "This folder has no files to list.",
-    folderTruncated: (count: number) => `This folder is large; only the first ${count} files are listed.`,
-    folderTitle: (name: string) => `Choose files in "${name}"`,
-    wholeFolder: "Whole folder",
-    filesSection: "Files in the folder",
-    confirm: (count: number) => `Add context (${count})`,
-    cancel: "Cancel",
-    noneSelected: "Select at least one item.",
-    tooMany: (max: number) => `A message can hold at most ${max} context references; the extra items were not added.`,
-    remove: (label: string) => `Remove ${label}`,
-    openInFileManager: (label: string) => `Open ${label} in the system file manager`,
-    tray: "Added context",
-    missing: (label: string) => `"${label}" no longer exists or cannot be reached. Remove it and choose again.`,
-    notAuthorized: "The app has not been granted access to this path; choose it again to confirm.",
-    invalid: "This path is invalid and cannot be opened in the file manager.",
-    kindFile: "File",
-    kindFolder: "Folder",
-    unopenable: "The path could not be opened in the file manager.",
   },
 
   projectFolders: {
@@ -1350,7 +1313,6 @@ export const EN: Text = {
       dbrecord: "Record",
       session: "Session",
       skill: "Skill",
-      local_path: "Local path",
     },
     status: {
       healthy: "Running",
@@ -3126,9 +3088,6 @@ export const EN: Text = {
     atoms: (count: number) => `${count} atoms`,
     expand: "Expand to full screen",
     close: "Exit full screen",
-    reset: "Reset the view",
-    hint: "Drag with the left mouse button to rotate, the right to pan, and scroll to zoom",
-    hintShort: "Left-drag rotates · right-drag pans · scroll zooms",
   },
 
   /** Program evolution: a search that improves itself against a scorecard.

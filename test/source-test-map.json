@@ -462,18 +462,6 @@
       ]
     },
     {
-      "source": "services/api/src/agent-run/directory-consent.ts",
-      "risk": "P1",
-      "owner": "api",
-      "tests": [
-        {
-          "source": "services/api/src/agent-run/directory-consent.test.ts",
-          "layer": "ut",
-          "complexity": "C2"
-        }
-      ]
-    },
-    {
       "source": "services/api/src/agent-run/jiuwenswarm-skills.ts",
       "risk": "P1",
       "owner": "api",
@@ -6834,66 +6822,6 @@
           "source": "services/api/src/github-access-api.test.ts",
           "layer": "st",
           "complexity": "C3"
-        }
-      ]
-    },
-    {
-      "source": "apps/desktop/src/app/local-context.ts",
-      "risk": "P2",
-      "owner": "desktop",
-      "tests": [
-        {
-          "source": "apps/desktop/tests/local-context.test.ts",
-          "layer": "ut",
-          "complexity": "C2"
-        }
-      ]
-    },
-    {
-      "source": "services/api/src/research-package-history.ts",
-      "risk": "P2",
-      "owner": "api",
-      "tests": [
-        {
-          "source": "services/api/src/research-package-history.test.ts",
-          "layer": "ut",
-          "complexity": "C2"
-        }
-      ]
-    },
-    {
-      "source": "apps/desktop/src/run-stream/model.ts",
-      "risk": "P1",
-      "owner": "desktop",
-      "tests": [
-        {
-          "source": "apps/desktop/tests/run-stream-reducer.test.ts",
-          "layer": "ut",
-          "complexity": "C2"
-        }
-      ]
-    },
-    {
-      "source": "apps/desktop/src/run-stream/reducer.ts",
-      "risk": "P1",
-      "owner": "desktop",
-      "tests": [
-        {
-          "source": "apps/desktop/tests/run-stream-reducer.test.ts",
-          "layer": "ut",
-          "complexity": "C2"
-        }
-      ]
-    },
-    {
-      "source": "services/api/src/runs/idle-deadline.ts",
-      "risk": "P2",
-      "owner": "api",
-      "tests": [
-        {
-          "source": "services/api/src/runs/idle-deadline.test.ts",
-          "layer": "ut",
-          "complexity": "C1"
         }
       ]
     }

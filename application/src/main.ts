@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
-import { dirname, isAbsolute, join, basename, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, basename, relative, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { bootstrapPackaged, buildIdentity, needsUnpack, packagedEnv, packagedPaths, readBuildManifest, type PackagedPaths } from "./bootstrap.ts";
 import { healthUrl, resolveDataDir, resolveRepoRoot, tokenFilePath, uiUrl, usesJiuwenAdapter } from "./config.ts";
@@ -40,7 +40,6 @@ import {
   effectiveDataDir, loadWizardState, needsWizard, pidAlive, saveWizardState, type WizardState,
 } from "./wizard-state.ts";
 import { defaultDataDir, ensureWritableDir, probeDataDir } from "./wizard-data-dir.ts";
-import { createLocalContextService, type LocalContextService } from "./local-context.ts";
 import {
   runSelfCheck,
 } from "./wizard-api.ts";
@@ -2602,8 +2601,7 @@ function saveRegisteredExternalRoots(): void {
 }
 function pathIsInside(path: string, parent: string): boolean {
   const candidate = relative(parent, path);
-  return candidate === ""
-    || (candidate !== ".." && !candidate.startsWith(`..${sep}`) && !isAbsolute(candidate));
+  return candidate === "" || (!candidate.startsWith("..") && !isAbsolute(candidate));
 }
 function registerExternalRoot(real: string): void {
   if (registeredExternalRoots.has(real)) return;
@@ -2640,29 +2638,6 @@ ipcMain.handle("sd-shell:storage-open", async (_event, target: unknown) => {
   const failure = await electronShell.openPath(real);
   return failure ? { ok: false, message: failure, reason: "unopenable" } : { ok: true };
 });
-
-// --- local read-only context (issue #2054) ----------------------------------
-// Paths are chosen only through the native dialogs and remembered by the main
-// process; the renderer gets narrowed IPC results (names, sizes, missing/bad
-// path reasons) and never receives Node fs. The sandbox read-only mount chain
-// remains #1767's; this handler owns selection and file-manager reveal only.
-let localContextService: LocalContextService | undefined;
-function localContext(): LocalContextService {
-  if (!localContextService) {
-    localContextService = createLocalContextService({
-      dialog,
-      getWindow: () => mainWindow,
-      log: (line) => log(`[local-context] ${line}`),
-      registryDir: app.getPath("userData"),
-      shell: electronShell,
-    });
-  }
-  return localContextService;
-}
-ipcMain.handle("sd-shell:local-context-pick-files", () => localContext().pickFiles());
-ipcMain.handle("sd-shell:local-context-pick-folder", () => localContext().pickFolder());
-ipcMain.handle("sd-shell:local-context-list-folder", (_event, target: unknown) => localContext().listFolder(target));
-ipcMain.handle("sd-shell:local-context-reveal", (_event, target: unknown) => localContext().reveal(target));
 
 const appStartAt = Date.now();
 void app.whenReady().then(async () => {

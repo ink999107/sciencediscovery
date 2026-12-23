@@ -68,10 +68,6 @@ const PERMISSION_DESCRIPTIONS: PermissionDescriptionRenderers = {
     `本次 Agent 运行请求 ${runnerId} 上的沙箱网络访问：${hosts.join("、")}。用途：${purpose}。`
     + `批准只会把这些主机临时加入使用该授权的那一次执行的允许域名，不改动设置里的白名单；在本次 Agent 运行内继续允许相同主机时，相同请求不再询问。`
     + `拒绝只拒绝沙箱内的这条通道：设置里的白名单不变，主机直执行也不受沙箱网络策略约束。`,
-  directory: ({ paths, purpose, runnerId }) =>
-    `本次 Agent 运行请求把以下宿主机目录以只读方式挂载进 ${runnerId} 上的沙箱：${paths.join("、")}。用途：${purpose}。`
-    + `批准只对使用该授权的那一次执行生效：沙箱内可读取、不可写入（写入会失败），本次批准不修改任何全局设置。`
-    + `拒绝则保持现状：这些路径在沙箱内不可见。`,
   environment: ({ environmentId, language, manager, name, operation, runnerId }) => {
     const runner = runnerId ? `（Runner ${runnerId}）` : "";
     switch (operation) {
@@ -450,39 +446,6 @@ export const ZH = {
     confirm: "确认",
     cancel: "取消",
     export: "导出",
-  },
-
-  localContext: {
-    addContext: "添加上下文",
-    menuLabel: "添加上下文",
-    files: "文件",
-    filesHint: "选择本地文件作为只读上下文（不复制到会话工作区）。",
-    folder: "文件夹",
-    folderHint: "选择一个本地文件夹，列出其中的文件并勾选要加入的条目。",
-    noShell: "当前界面无法访问本地文件管理器；请在桌面应用中操作。",
-    readOnlyNote: "本地路径只作为上下文引用（不会复制到会话工作区）；会话级只读挂载校验尚待接入（#1767），当前不宣称沙箱已强制只读。",
-    /** Windows（provider=none）无法强制只读，必须如实说明。 */
-    windowsReadOnly: "Windows 上运行的命令没有操作系统级沙箱隔离，无法强制只读；请只引用你信任的文件和文件夹。",
-    pickFailed: "无法读取所选路径，请重试。",
-    folderListFailed: "无法列出文件夹内容。",
-    folderEmpty: "这个文件夹里没有可直接列出的文件。",
-    folderTruncated: (count: number) => `文件夹内容较多，仅列出前 ${count} 个文件。`,
-    folderTitle: (name: string) => `选择「${name}」中的文件`,
-    wholeFolder: "整个文件夹",
-    filesSection: "文件夹中的文件",
-    confirm: (count: number) => `添加上下文（${count}）`,
-    cancel: "取消",
-    noneSelected: "请至少勾选一项。",
-    tooMany: (max: number) => `单条消息最多添加 ${max} 个上下文引用，超出的部分未加入。`,
-    remove: (label: string) => `移除 ${label}`,
-    openInFileManager: (label: string) => `在系统文件管理器中打开 ${label}`,
-    tray: "已添加的上下文",
-    missing: (label: string) => `「${label}」已不存在或无法访问，请移除后重新选择。`,
-    notAuthorized: "应用尚未获得该路径的访问授权；请重新选择它确认访问。",
-    invalid: "该路径无效，无法在文件管理器中打开。",
-    kindFile: "文件",
-    kindFolder: "文件夹",
-    unopenable: "无法在文件管理器中打开该路径。",
   },
 
   projectFolders: {
@@ -1383,7 +1346,6 @@ export const ZH = {
       dbrecord: "数据记录",
       session: "会话",
       skill: "技能",
-      local_path: "本地路径",
     },
     status: {
       healthy: "运行正常",
@@ -3174,12 +3136,6 @@ export const ZH = {
     expand: "放大到全屏",
     /** The ✕ in the corner of that view. Esc does the same thing. */
     close: "退出全屏",
-    /** The button that puts the camera back where the file opened. */
-    reset: "还原初始位置",
-    /** What the mouse does, in the box's bottom right corner: three gestures
-     *  in one sentence, and the short form for the narrow column. */
-    hint: "按下鼠标左键拖动可以旋转角度，按下鼠标右键拖动可以平移，滚轮可以缩放",
-    hintShort: "左键拖动旋转 · 右键拖动平移 · 滚轮缩放",
   },
 
   /** 程序演进：一次在评分卡上自我改进的搜索。

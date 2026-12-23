@@ -940,13 +940,7 @@ export function App({ initialToken }: Props) {
    * press re-render every answer it sits in — which is the bulk of the wait
    * between the press and the dialog.
    */
-  const revealContextReferenceRef = useRef(actions.revealContextReference);
-  revealContextReferenceRef.current = actions.revealContextReference;
   const openReference = useCallback((reference: ComposerReference, sessionId?: string) => {
-    if (reference.kind === "local_path") {
-      void revealContextReferenceRef.current(reference);
-      return;
-    }
     if (reference.kind === "artifact") {
       // A new document is a new reading: the panel link belonged to the one
       // before it.
@@ -2029,7 +2023,6 @@ export function App({ initialToken }: Props) {
     attachBlocked,
     attachLimit,
     attachments: state.attachments,
-    contextReferences: state.contextReferences,
     client,
     sessionId: state.sessionId,
     // A mount starts from the sentence this page was left holding. An empty
@@ -2055,9 +2048,6 @@ export function App({ initialToken }: Props) {
     void actions.setApprovalMode(mode);
   },
     onClearAttachments: actions.clearAttachments,
-    onAddContextReferences: actions.addContextReferences,
-    onRemoveContextReference: actions.removeContextReference,
-    onRevealContextReference: (reference) => void actions.revealContextReference(reference),
     onClearCommand: () => setSeededCommand(undefined),
     onCreateProject: (name, externalRoot) => void actions.createProject(name, externalRoot),
     onEvolve: openEvolve,
