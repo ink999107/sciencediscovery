@@ -20,6 +20,7 @@
  *   node application/e2e/run-packaged-smoke.mjs [--installer <setup.exe|app.dmg>] [--exe <binary>]
  *   node application/e2e/run-packaged-smoke.mjs --drb59 --installer <setup.exe>
  *   node application/e2e/run-packaged-smoke.mjs --gaia --installer <setup.exe>
+ *   node application/e2e/run-packaged-smoke.mjs --m13 --installer <setup.exe> | --exe <binary>
  *
  * - On Windows with --installer <setup.exe>: runs NSIS silent install (/S /D=<tmp>),
  *   executes the Electron Playwright smoke suite, then runs NSIS silent uninstall (/S)
@@ -112,7 +113,7 @@ function summarizeReportTests(report) {
 }
 
 function parseArgs(argv) {
-  const opts = { installer: "", exe: "", tier: "l4", biomni: false, drb59: false, gaia: false, m14: false };
+  const opts = { installer: "", exe: "", tier: "l4", biomni: false, drb59: false, gaia: false, m13: false, m14: false };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--installer" && argv[i + 1]) opts.installer = resolve(argv[++i]);
     else if (argv[i] === "--exe" && argv[i + 1]) opts.exe = resolve(argv[++i]);
@@ -120,6 +121,7 @@ function parseArgs(argv) {
     else if (argv[i] === "--biomni") { opts.biomni = true; opts.tier = "l5"; }
     else if (argv[i] === "--drb59") { opts.drb59 = true; opts.tier = "l5"; }
     else if (argv[i] === "--gaia") { opts.gaia = true; opts.tier = "l5"; }
+    else if (argv[i] === "--m13") opts.m13 = true;
     else if (argv[i] === "--m14") opts.m14 = true;
   }
   return opts;
@@ -189,8 +191,12 @@ function writeSummary(resultDir, payload) {
 async function run() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.tier === "l5") loadRealLlmEnvFromDotEnv();
-  if ([opts.biomni, opts.drb59, opts.gaia].filter(Boolean).length > 1) {
-    console.error("Choose at most one of --biomni, --drb59 and --gaia.");
+  if ([opts.biomni, opts.drb59, opts.gaia, opts.m13].filter(Boolean).length > 1) {
+    console.error("Choose at most one of --biomni, --drb59, --gaia and --m13.");
+    return 2;
+  }
+  if (opts.m13 && opts.tier === "l5") {
+    console.error("--m13 cannot be combined with --l5/--biomni/--drb59/--gaia.");
     return 2;
   }
   const resultsRoot = resolve(process.env.CI_RESULTS_DIR || ".ci-results");
@@ -201,6 +207,13 @@ async function run() {
     const reason = "no Windows BiomniBench L5 cases are currently enabled (da-13-3 is temporarily disabled)";
     console.error(`BLOCKED: ${reason}`);
     writeSummary(resultsRoot, { mode: "packaged-l5", status: "blocked", result: "BLOCKED", reason, exitCode: 2 });
+    return 2;
+  }
+
+  if (opts.m13 && process.platform !== "win32") {
+    const reason = `M13 Windows installed-client suite requires win32 (current: ${process.platform})`;
+    console.error(`BLOCKED: ${reason}`);
+    writeSummary(resultsRoot, { mode: "packaged-m13", status: "blocked", result: "BLOCKED", reason, exitCode: 2 });
     return 2;
   }
 
@@ -270,9 +283,9 @@ async function run() {
         await waitForFrozenVerifyProbe(join(windowsInstallDir, "resources"));
         exePath = join(windowsInstallDir, "ScienceDiscovery.exe");
         const resourcesPath = join(windowsInstallDir, "resources");
-        if (opts.tier === "l5") {
+        if (opts.tier === "l5" || opts.m13) {
           const build = JSON.parse(readFileSync(join(resourcesPath, "version.json"), "utf8"));
-          if (build.agentBackend !== "hyperbot") throw new Error("Windows packaged L5 requires a HyperBot installer");
+          if (build.agentBackend !== "hyperbot") throw new Error("Windows packaged L5/M13 requires a HyperBot installer");
         }
         const manifestPath = join(resourcesPath, "frozen-manifest.json");
         if (!existsSync(manifestPath)) {
@@ -329,10 +342,12 @@ async function run() {
     const runGaia = opts.tier === "l5" && process.platform === "win32" && !opts.drb59 && !opts.biomni
       && Boolean(process.env.GAIA_INPUT_DIR?.trim());
     const gaiaFilter = runGaia ? "" : "(?!.*@benchmark:gaia)";
-    const grepPattern = `^${gaiaFilter}(?=.*${osTag})(?=.*${tierTag})${selection}`;
+    const grepPattern = opts.m13
+      ? `^${gaiaFilter}(?=.*${osTag})(?=.*@suite:m13)`
+      : `^${gaiaFilter}(?=.*${osTag})(?=.*${tierTag})${selection}`;
     const config = resolve("application/e2e/playwright.config.ts");
 
-    console.log(`[packaged-smoke] Running Playwright Electron suite (${osTag} ${tierTag}) against ${exePath}`);
+    console.log(`[packaged-smoke] Running Playwright Electron suite (${osTag} ${opts.m13 ? "@suite:m13" : tierTag}) against ${exePath}`);
     const pw = spawnSync(
       process.execPath,
       [
@@ -375,23 +390,27 @@ async function run() {
     const report = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, "utf8")) : undefined;
     const m14Expected = 18;
     const m14Summary = opts.m14 && report ? summarizeReportTests(report) : undefined;
-    const expected = opts.m14 ? m14Expected : opts.drb59 || opts.gaia ? 1 : opts.biomni ? 0
+    const expected = opts.m13 ? 44 : opts.m14 ? m14Expected : opts.drb59 || opts.gaia ? 1 : opts.biomni ? 0
       : opts.tier === "l5" ? (process.platform === "win32" ? 4 : 6)
         : process.platform === "win32" ? 19 : 2;
+    const m13Passed = Boolean(report && (report.stats?.expected ?? 0) + (report.stats?.skipped ?? 0) === expected
+      && report.stats?.unexpected === 0 && report.stats?.flaky === 0);
     const passed = opts.m14
       ? pw.status === 0 && uninstallOk && installedProcessesStopped && m14Summary !== undefined
         && m14Summary.total === m14Expected && m14Summary.failed === 0 && m14Summary.flaky === 0
         && m14Summary.unannotatedSkipped === 0 && m14Summary.passed + m14Summary.blocked === m14Expected
-      : pw.status === 0 && uninstallOk && installedProcessesStopped && report?.stats?.expected === expected
-        && report.stats.unexpected === 0 && report.stats.skipped === 0 && report.stats.flaky === 0;
+      : pw.status === 0 && uninstallOk && installedProcessesStopped && (opts.m13
+        ? m13Passed
+        : report?.stats?.expected === expected && report.stats.unexpected === 0 && report.stats.skipped === 0 && report.stats.flaky === 0);
     const allBlocked = opts.m14 && passed && m14Summary?.blocked === m14Expected;
     const result = passed ? (opts.m14 && m14Summary.blocked > 0 ? (allBlocked ? "BLOCKED" : "PASS_WITH_BLOCKED") : "PASS") : "FAIL";
     writeSummary(resultsRoot, {
-      mode: "packaged",
+      mode: opts.m13 ? "packaged-m13" : "packaged",
       platform: process.platform,
       executable: exePath,
       status: allBlocked ? "blocked" : passed ? "passed" : "failed",
       result,
+      ...(opts.m13 ? { suite: "m13", blocked: report?.stats?.skipped ?? null, expectedTests: expected } : {}),
       playwrightExitCode: pw.status,
       uninstallOk,
       installedProcessesStopped,
