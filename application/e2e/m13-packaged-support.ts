@@ -23,7 +23,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { expect, type Page, type Request, type TestInfo } from "@playwright/test";
@@ -1236,6 +1236,8 @@ export interface LoopbackMcpServer {
 export async function startLoopbackMcpServer(options: {
   marker?: string;
   mode?: LoopbackMcpMode;
+  /** When set, tools/call requires this exact Authorization bearer token; discovery stays public. */
+  requireToken?: string;
   toolName?: string;
 } = {}): Promise<LoopbackMcpServer> {
   const marker = options.marker ?? `M13_WIN_SOURCE_${randomUUID()}`;
@@ -1277,6 +1279,15 @@ export async function startLoopbackMcpServer(options: {
     const tool = String(rpc.params?.name ?? toolName);
     const args = (rpc.params?.arguments ?? {}) as JsonRecord;
     calls.push({ arguments: args, name: String(rpc.params?.name ?? ""), tool });
+    if (options.requireToken !== undefined && request.headers.authorization !== `Bearer ${options.requireToken}`) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({
+        error: { code: -32001, message: "provider rejected credential" },
+        id: rpc.id,
+        jsonrpc: "2.0",
+      }));
+      return;
+    }
     if (mode === "timeout") {
       await sleep(120_000);
       if (!response.destroyed) response.destroy();
@@ -1475,6 +1486,14 @@ export function readHyperbotBindingInternal(dataDir: string): Record<string, str
   } catch {
     return undefined;
   }
+}
+
+/** Test-only: rewrite one field in the isolated binding while preserving every other value and file mode. */
+export function writeHyperbotBindingInternal(dataDir: string, patch: Record<string, string>): void {
+  const path = hyperbotBindingPath(dataDir);
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  const next = { ...parsed, ...patch };
+  writeFileSync(path, JSON.stringify(next), { encoding: "utf8", mode: 0o600 });
 }
 
 export function assertNoSecretLeak(
@@ -2474,6 +2493,60 @@ export async function m13HyperbotSetMemoryCapture(
     path: `/v1/bots/${encodeURIComponent(String(context.status.botId))}/memory-capture`,
     token: "owner",
   });
+}
+
+export async function m13HyperbotCreateBot(
+  client: PackagedClientHandle,
+  context: M13HyperbotContext,
+  name: string,
+  options: { enabledTools?: string[]; instructions?: string; token?: "app" | "owner" } = {},
+): Promise<JsonRecord> {
+  const response = await m13HyperbotRequest<JsonRecord>(client, context, {
+    data: {
+      enabledTools: options.enabledTools ?? [],
+      instructions: options.instructions ?? "M13 isolated Bot fixture",
+      name,
+    },
+    method: "POST",
+    path: "/v1/bots",
+    token: options.token ?? "app",
+  });
+  expect(response.ok, `POST Hyperbot Bot -> HTTP ${response.status}: ${response.text.slice(0, 200)}`).toBe(true);
+  expect(response.body?.id, "created Bot must have an id").toBeTruthy();
+  return response.body;
+}
+
+export async function m13HyperbotCreateMemory(
+  client: PackagedClientHandle,
+  context: M13HyperbotContext,
+  botId: string,
+  text: string,
+  options: { token?: "app" | "owner"; visibility?: "private" | "shared" } = {},
+): Promise<JsonRecord> {
+  const response = await m13HyperbotRequest<JsonRecord>(client, context, {
+    data: { ...(options.visibility ? { visibility: options.visibility } : {}), text },
+    method: "POST",
+    path: `/v1/bots/${encodeURIComponent(botId)}/memories`,
+    token: options.token ?? "app",
+  });
+  expect(response.ok, `POST Hyperbot Bot memory -> HTTP ${response.status}: ${response.text.slice(0, 200)}`).toBe(true);
+  expect(response.body?.id, "created memory must have an id").toBeTruthy();
+  expect(response.body?.version, "created memory must expose a version").toBeTruthy();
+  return response.body;
+}
+
+export async function m13HyperbotBotMemories(
+  client: PackagedClientHandle,
+  context: M13HyperbotContext,
+  botId: string,
+  token: "app" | "owner" = "app",
+): Promise<JsonRecord[]> {
+  const response = await m13HyperbotRequest<unknown>(client, context, {
+    path: `/v1/bots/${encodeURIComponent(botId)}/memories`,
+    token,
+  });
+  expect(response.ok, `GET Hyperbot Bot memories -> HTTP ${response.status}`).toBe(true);
+  return Array.isArray(response.body) ? response.body as JsonRecord[] : [];
 }
 
 export async function m13HyperbotActions(
