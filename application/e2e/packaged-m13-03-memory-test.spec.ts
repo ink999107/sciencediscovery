@@ -1009,3 +1009,108 @@ test("E2E-M13-REQ-16 Windows platform contract: Chinese/space/long/Unicode paths
     await kase?.dispose();
   }
 });
+
+test("E2E-M13-WIN-47 deleting one Evidence shared by two reports and two claims keeps the blast radius limited and does not resurrect after restart", {
+  tag: m13WinTags("mock"),
+}, async ({}, info) => {
+  test.setTimeout(1_500_000);
+  requireM13WindowsHost(info);
+  let kase: M13StubCase | undefined;
+  try {
+    kase = await startM13StubCase(info, { memoryHealthy: true });
+    let client = kase.client;
+    await m13WaitMemoryStatus(client, info, (status) => status === "healthy");
+    const title = `WIN47 ${randomUUID().slice(0, 6)}`;
+    const session = await createM13Session(client, { modelId: kase.profileId, title });
+
+    // Gap D2: one Evidence is cited by a second report through two claims.
+    const first = await seedCitedReportWithArtifact({ client, sessionId: session.sessionId, stub: kase.stub, reportName: "win47-a.md" });
+    const sharedReportName = "win47-shared.md";
+    const sharedSteps = startScriptedSteps(kase.stub, [
+      { toolCalls: [{ arguments: {
+        cites_evidence_aliases: { evidence1: first.evidenceId }, claim_type: "fact", confidence: "high",
+        content: "The shared evidence supports claim one [evidence1].", locator: "page 1",
+      }, name: "declare_claim" }] },
+      { toolCalls: [{ arguments: {
+        cites_evidence_aliases: { evidence2: first.evidenceId }, claim_type: "fact", confidence: "high",
+        content: "The shared evidence also supports claim two [evidence2].", locator: "page 1",
+      }, name: "declare_claim" }] },
+      { toolCalls: [{ arguments: {
+        content: `# Shared report\n\nShared ${first.evidenceMarker}: [evidence1] and [evidence2].\n`,
+        path: sharedReportName,
+      }, name: "write_file" }] },
+      { toolCalls: [{ arguments: { path: sharedReportName }, name: "declare_artifact" }] },
+      { text: "shared report declared" },
+    ]);
+    try {
+      const run = await startM13Run(client, session.sessionId, "Write a second report citing the same evidence twice.");
+      const terminal = await waitForRunTerminal(client, session.sessionId, String(run.id), 240_000);
+      expect(terminal.status, `shared cited report run failed: ${String(terminal.error ?? "")}`).toBe("completed");
+    } finally {
+      sharedSteps.dispose();
+    }
+    const shared = await waitForReportArtifact(client, session.sessionId, sharedReportName, 120_000);
+    const sharedRefs = Array.isArray(shared.version.references) ? shared.version.references as JsonRecord[] : [];
+    expect(sharedRefs.length, "the shared report must carry resolved evidence references").toBeGreaterThanOrEqual(1);
+    const second = await seedCitedReportWithArtifact({ client, sessionId: session.sessionId, stub: kase.stub, reportName: "win47-b.md" });
+    const artifactsBefore = await m13ApiOk<JsonRecord[]>(client, "GET", `/api/sessions/${encodeURIComponent(session.sessionId)}/artifacts`);
+    const versionsFirstBefore = await listArtifactVersions(client, session.sessionId, String(first.artifact.id));
+    const versionsSharedBefore = await listArtifactVersions(client, session.sessionId, String(shared.artifact.id));
+
+    const deleted = await m13DeleteMemoryNode(client, {
+      node_id: first.evidenceId, node_type: "Evidence", session_id: session.sessionId,
+    });
+    expect(deleted.ok, `delete shared Evidence -> HTTP ${deleted.status}: ${deleted.text.slice(0, 200)}`).toBe(true);
+    const graph = await m13MemorySubgraph(client, session.sessionId);
+    expect(graph.nodes.some((node) => node.id === first.evidenceId), "the deleted shared Evidence is gone").toBe(false);
+    expect(graph.nodes.some((node) => node.label === "Evidence" && JSON.stringify(node).includes(second.evidenceMarker)),
+      "the unrelated Evidence stays intact").toBe(true);
+    expect(graph.nodes.some((node) => node.label === "SourceFile" && JSON.stringify(node).includes(first.fileId)),
+      "the shared source file is not cascaded").toBe(true);
+    expect(graph.nodes.some((node) => node.label === "Artifact" && JSON.stringify(node).includes(String(first.artifact.id)))).toBe(true);
+    expect(graph.nodes.some((node) => node.label === "Artifact" && JSON.stringify(node).includes(String(shared.artifact.id))),
+      "the second report artifact is not cascaded").toBe(true);
+    expect((await m13ApiOk<JsonRecord[]>(client, "GET", `/api/sessions/${encodeURIComponent(session.sessionId)}/artifacts`)).length)
+      .toBeGreaterThanOrEqual(artifactsBefore.length);
+
+    // Both reports show every deleted reference as not found; the other report stays readable.
+    const firstPanel = await openReport(client, title, first.reportName);
+    await firstPanel.locator(".graph-chip").filter({ hasText: "evidence1" }).first().click();
+    await expect(client.window.locator(".memory-dialog")).toContainText("没有找到这条记忆", { timeout: 30_000 });
+    await closeOverlay(client);
+    const sharedPanel = await openReport(client, title, sharedReportName);
+    for (const alias of ["evidence1", "evidence2"]) {
+      await sharedPanel.locator(".graph-chip").filter({ hasText: alias }).first().click();
+      await expect(client.window.locator(".memory-dialog")).toContainText("没有找到这条记忆", { timeout: 30_000 });
+      await closeOverlay(client);
+    }
+    const secondPanel = await openReport(client, title, second.reportName);
+    await secondPanel.locator(".graph-chip").filter({ hasText: "evidence1" }).first().click();
+    await expect(client.window.locator(".memory-dialog .evidence-content-text")).toContainText(second.evidenceMarker, { timeout: 30_000 });
+    await closeOverlay(client);
+
+    // Restart: no resurrection, no cascade break, artifact versions/content intact.
+    client = await kase.restart({ info, memoryHealthy: true });
+    const graphAfter = await m13MemorySubgraph(client, session.sessionId);
+    expect(graphAfter.nodes.some((node) => node.id === first.evidenceId), "deleted shared Evidence must not resurrect").toBe(false);
+    expect(graphAfter.nodes.some((node) => node.label === "Evidence" && JSON.stringify(node).includes(second.evidenceMarker))).toBe(true);
+    expect(graphAfter.nodes.some((node) => node.label === "SourceFile" && JSON.stringify(node).includes(first.fileId)),
+      "the source file must remain after restart").toBe(true);
+    expect(await listArtifactVersions(client, session.sessionId, String(first.artifact.id)))
+      .toEqual(expect.arrayContaining(versionsFirstBefore.map((version) => expect.objectContaining({ id: version.id }))));
+    expect(await listArtifactVersions(client, session.sessionId, String(shared.artifact.id)))
+      .toEqual(expect.arrayContaining(versionsSharedBefore.map((version) => expect.objectContaining({ id: version.id }))));
+    const sharedAfterPanel = await openReport(client, title, sharedReportName);
+    for (const alias of ["evidence1", "evidence2"]) {
+      await sharedAfterPanel.locator(".graph-chip").filter({ hasText: alias }).first().click();
+      await expect(client.window.locator(".memory-dialog")).toContainText("没有找到这条记忆", { timeout: 30_000 });
+      await closeOverlay(client);
+    }
+    info.annotations.push({ type: "m13-shared-evidence-delete", description: "shared Evidence deletion left both report artifacts, source file and unrelated evidence intact across restart" });
+    await closeM13Client(client, kase.portEpoch, true);
+    await kase.closeVerified().catch(() => undefined);
+    await waitForM13PortsFree(kase.portEpoch, "after WIN-47", 20_000);
+  } finally {
+    await kase?.dispose();
+  }
+});
