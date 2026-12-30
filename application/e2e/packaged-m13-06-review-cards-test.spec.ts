@@ -209,10 +209,16 @@ test("E2E-M13-WIN-35 multi-artifact review cards, citation sources, version filt
     await m13PutSessionReviewerSettings(client, session.sessionId, { automaticReviewEnabled: false, level: "quick" });
     const cited = await seedArtifactCitedReport(client, reportStub, session.sessionId, "win35-report.md");
     const second = await seedReport(client, { stub: reportStub }, session.sessionId, "win35-appendix2.md");
-    // Gap Z4: a format-legal but content-wrong / unsupported report must still be
-    // reviewed structurally at Quick without claiming content correctness.
-    const unsupported = await seedReport(client, { stub: reportStub }, session.sessionId, "win35-unsupported.md",
-      "# Unsupported report\n\nThe measured value was 99.9% [1] and the method is proven effective.\n\n[1] Fabricated et al. (2024). PMID: 99999999\n");
+    // Gap Z4: a format-legal but content-wrong / unsupported report (with a real
+    // registered citation alias so publication succeeds) must still be reviewed
+    // structurally at Quick without claiming content correctness.
+    const unsupported = await seedCitedReportThroughModel({
+      client,
+      reportContent: "# Unsupported report\n\nThe measured value was 99.9% [evidence1] and the method is proven effective without support.\n",
+      reportName: "win35-unsupported.md",
+      sessionId: session.sessionId,
+      stub: reportStub,
+    });
 
     // Quick review: structure/format only; never semantic content proof.
     const quick = await manualReviewAndWait(client, session.sessionId, { timeoutMs: 240_000 });

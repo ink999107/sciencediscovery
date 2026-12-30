@@ -180,6 +180,7 @@ async function seedCitedReportWithArtifact(options: {
 }
 
 async function openReport(client: M13StubCase["client"], title: string, reportName: string) {
+  await client.window.waitForLoadState("domcontentloaded").catch(() => undefined);
   await openSessionInUi(client, title);
   const panel = client.window.locator(".workspace-panel");
   if (!(await panel.isVisible().catch(() => false))) {

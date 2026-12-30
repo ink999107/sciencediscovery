@@ -1579,12 +1579,17 @@ test("E2E-M13-WIN-45 concurrent propose and revise batches resolve once, lose no
             return { text: "run settled" };
           }
           const prompt = context.userText;
-          for (const [key, target] of Object.entries(batch.mode)) {
-            if (prompt.includes(key)) {
-              return key.startsWith("PROPOSE_")
-                ? { toolCalls: [{ arguments: { text: target.text }, name: "propose_bot_memory" }] }
-                : { toolCalls: [{ arguments: { expected_version: target.version, memory_id: target.id, text: target.text }, name: "revise_bot_memory" }] };
-            }
+          // Messages carry the whole conversation history; pick the key whose
+          // latest occurrence is the most recent user prompt in this run.
+          const matches = Object.entries(batch.mode)
+            .filter(([key]) => prompt.includes(key))
+            .sort((left, right) => prompt.lastIndexOf(right[0]) - prompt.lastIndexOf(left[0]));
+          const entry = matches[0];
+          if (entry) {
+            const [key, target] = entry;
+            return key.startsWith("PROPOSE_")
+              ? { toolCalls: [{ arguments: { text: target.text }, name: "propose_bot_memory" }] }
+              : { toolCalls: [{ arguments: { expected_version: target.version, memory_id: target.id, text: target.text }, name: "revise_bot_memory" }] };
           }
           return { text: "noop" };
         },
