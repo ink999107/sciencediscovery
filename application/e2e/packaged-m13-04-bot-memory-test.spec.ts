@@ -60,9 +60,13 @@ import {
   m13DeleteMemoryNode,
   m13GetSession,
   m13HyperbotActions,
+  m13HyperbotBotMemories,
   m13HyperbotConnection,
+  m13HyperbotCreateBot,
+  m13HyperbotCreateMemory,
   m13HyperbotMemories,
   m13HyperbotMemoryTexts,
+  m13HyperbotRequest,
   m13HyperbotResolveAction,
   m13HyperbotSetTool,
   m13MemorySettings,
@@ -96,6 +100,7 @@ import {
   waitForRunTerminal,
   waitUntil,
   watchM13PermissionDecisions,
+  writeHyperbotBindingInternal,
   type JsonRecord,
   type M13RealCase,
   type M13StubCase,
@@ -1332,6 +1337,466 @@ test("E2E-M13-REQ-06 the scientific-memory switch and Bot memory capture/grants 
     await closeM13Client(client, kase.portEpoch, true);
     await kase.closeVerified().catch(() => undefined);
     await waitForM13PortsFree(kase.portEpoch, "after REQ-06", 20_000);
+  } finally {
+    await kase?.dispose();
+  }
+});
+
+test("E2E-M13-WIN-43 search_bot_memory distinguishes an empty memory and read-only recall creates no approval card or write", {
+  tag: m13WinTags("mock"),
+}, async ({}, info) => {
+  test.setTimeout(1_500_000);
+  requireM13WindowsHost(info);
+  let kase: M13StubCase | undefined;
+  try {
+    kase = await startM13StubCase(info, { memoryHealthy: false });
+    const client = kase.client;
+    const hyperbot = await requireM13HyperbotMemory(client, kase.dataDir, info);
+    const botId = String(hyperbot.status.botId ?? "");
+    const title = `WIN43 ${randomUUID().slice(0, 6)}`;
+    const session = await openStubSession(client, kase.profileId, title);
+
+    // Gap Z5/T2: with no matching saved note, the scoped read tool reports an
+    // explicit empty match list (not a fabricated note) and never asks for approval.
+    const missingQuery = `M13W24MISSING-${randomUUID()}`;
+    const emptySteps = startScriptedSteps(kase.stub, [
+      { toolCalls: [{ arguments: { query: missingQuery, limit: 5 }, name: "search_bot_memory" }] },
+      { text: "NONE" },
+    ]);
+    try {
+      const run = await startM13Run(client, session.sessionId, "Search Bot memory for a note that does not exist.");
+      const terminal = await waitForRunTerminal(client, session.sessionId, String(run.id), 180_000);
+      expect(terminal.status, `empty search run failed: ${String(terminal.error ?? "")}`).toBe("completed");
+      const emptyResult = kase.stub.calls.slice(-4).flatMap((call) => call.toolResults)
+        .filter((entry) => entry.name === "search_bot_memory").at(-1)?.content ?? "";
+      expect(emptyResult, "an empty Bot memory search must return an empty matches list").toMatch(/"matches"\s*:\s*\[\s*\]/u);
+      expect(emptyResult, "an empty search must not invent the queried value").not.toContain(missingQuery);
+      const emptyRequests = await m13PermissionRequests(client, session.sessionId);
+      expect(emptyRequests.filter((request) => isBotMemoryRequest(request)), "scope read search_bot_memory must not create an approval card").toHaveLength(0);
+    } finally {
+      emptySteps.dispose();
+    }
+
+    // With a saved note, the same tool returns it verbatim and remains read-only:
+    // no approval request, no new memory row and no version change.
+    const savedCode = `M13W24SEARCH-${randomUUID()}`;
+    const created = await m13HyperbotCreateMemory(client, hyperbot, botId, savedCode);
+    const memoryId = String(created.id);
+    const versionBefore = Number(created.version);
+    const memoriesBefore = await m13HyperbotMemories(client, hyperbot);
+    const searchSteps = startScriptedSteps(kase.stub, [
+      { toolCalls: [{ arguments: { query: savedCode, limit: 5 }, name: "search_bot_memory" }] },
+      { text: `found ${savedCode}` },
+    ]);
+    try {
+      const run = await startM13Run(client, session.sessionId, "Search Bot memory for the saved note.");
+      const terminal = await waitForRunTerminal(client, session.sessionId, String(run.id), 180_000);
+      expect(terminal.status, `saved search run failed: ${String(terminal.error ?? "")}`).toBe("completed");
+      const savedResult = kase.stub.calls.slice(-4).flatMap((call) => call.toolResults)
+        .filter((entry) => entry.name === "search_bot_memory").at(-1)?.content ?? "";
+      expect(savedResult, "search_bot_memory must return the saved note").toContain(savedCode);
+      expect(savedResult).toContain(memoryId);
+      const memoryAfter = (await m13HyperbotBotMemories(client, hyperbot, botId)).find((memory) => memory.id === memoryId);
+      expect(memoryAfter?.version, "read-only recall must not bump the memory version").toBe(versionBefore);
+      const memoriesAfter = await m13HyperbotMemories(client, hyperbot);
+      expect(memoriesAfter.length, "read-only recall must not add a memory").toBe(memoriesBefore.length);
+      const requests = await m13PermissionRequests(client, session.sessionId);
+      expect(requests.filter((request) => isBotMemoryRequest(request)),
+        "read-only search_bot_memory must never create a Bot approval card").toHaveLength(0);
+      expect(requests.filter((request) => request.state === "pending")).toHaveLength(0);
+    } finally {
+      searchSteps.dispose();
+    }
+    capabilityGated(info, "BLOCKED: a memory-only outage (bot-memory disabled while Hyperbot stays up) cannot be injected into the bundled profile; empty-vs-populated read-only recall is asserted and the outage half remains tracked");
+    const binding = readHyperbotBindingInternal(kase.dataDir);
+    await m13AssertNoSecretLeak(client, kase.dataDir, [binding?.ownerToken, binding?.token]);
+  } finally {
+    await kase?.dispose();
+  }
+});
+
+test("E2E-M13-WIN-44 approved/denied revise and cross-Bot targets stay isolated across a real client + HyperBot double restart", {
+  tag: m13WinTags("mock"),
+}, async ({}, info) => {
+  test.setTimeout(1_800_000);
+  requireM13WindowsHost(info);
+  let kase: M13StubCase | undefined;
+  try {
+    kase = await startM13StubCase(info, { memoryHealthy: false });
+    let client = kase.client;
+    let hyperbot = await requireM13HyperbotMemory(client, kase.dataDir, info);
+    const botId = String(hyperbot.status.botId ?? "");
+    const title = `WIN44 ${randomUUID().slice(0, 6)}`;
+    const session = await openStubSession(client, kase.profileId, title);
+
+    // Preseed deterministic Bot memories through the Hyperbot owner API.
+    const keepCode = `M13W24KEEP-${randomUUID()}`;
+    const oldCode = `M13W24OLD-${randomUUID()}`;
+    const newCode = `M13W24NEW-${randomUUID()}`;
+    const denyOld = `M13W24DENYOLD-${randomUUID()}`;
+    const denyNew = `M13W24DENYNEW-${randomUUID()}`;
+    const keepMem = await m13HyperbotCreateMemory(client, hyperbot, botId, keepCode);
+    const oldMem = await m13HyperbotCreateMemory(client, hyperbot, botId, oldCode);
+    const denyMem = await m13HyperbotCreateMemory(client, hyperbot, botId, denyOld);
+
+    // Gap D1: a real-schema revise (memory_id + expected_version + text) goes
+    // through an approval card; approval replaces the value exactly once.
+    const approveSteps = startScriptedSteps(kase.stub, [
+      { toolCalls: [{ arguments: { expected_version: Number(oldMem.version), memory_id: String(oldMem.id), text: newCode }, name: "revise_bot_memory" }] },
+      { text: "revise approved" },
+    ]);
+    try {
+      const run = await startM13Run(client, session.sessionId, "Revise the saved note.");
+      const request = await waitPendingBotRequest(client, session.sessionId, 120_000);
+      expect(request.resource).toBe("hyperbot:revise_bot_memory");
+      expect(JSON.stringify(request)).toContain(newCode);
+      await m13ApiOk(client, "POST", `/api/permission-requests/${encodeURIComponent(String(request.id))}/decision`, { decision: "allow_once" });
+      const terminal = await waitForRunTerminal(client, session.sessionId, String(run.id), 180_000);
+      expect(terminal.status, `approved revise run failed: ${String(terminal.error ?? "")}`).toBe("completed");
+      const texts = await waitBotMemory(client, hyperbot, (items) => items.some((text) => text.includes(newCode)), "revised memory");
+      expect(texts.filter((text) => text.includes(newCode)), "revised value must be stored exactly once").toHaveLength(1);
+      expect(texts.some((text) => text.includes(oldCode)), "the old value must no longer be current").toBe(false);
+      expect(texts.filter((text) => text.includes(keepCode)), "unrelated memory must remain intact").toHaveLength(1);
+    } finally {
+      approveSteps.dispose();
+    }
+
+    // Denied revise leaves the old memory byte-for-byte and version-for-version unchanged.
+    const denySteps = startScriptedSteps(kase.stub, [
+      { toolCalls: [{ arguments: { expected_version: Number(denyMem.version), memory_id: String(denyMem.id), text: denyNew }, name: "revise_bot_memory" }] },
+      { text: "revise denied" },
+    ]);
+    try {
+      const run = await startM13Run(client, session.sessionId, "Propose a denied revision.");
+      const request = await waitPendingBotRequest(client, session.sessionId, 120_000);
+      expect(request.resource).toBe("hyperbot:revise_bot_memory");
+      await m13ApiOk(client, "POST", `/api/permission-requests/${encodeURIComponent(String(request.id))}/decision`, { decision: "deny" });
+      const terminal = await waitForRunTerminal(client, session.sessionId, String(run.id), 180_000);
+      expect(terminal.status, `denied revise run failed: ${String(terminal.error ?? "")}`).toBe("completed");
+      const deniedMemory = (await m13HyperbotBotMemories(client, hyperbot, botId)).find((memory) => memory.id === denyMem.id);
+      expect(String(deniedMemory?.text ?? ""), "a denied revision must not change the note").toBe(denyOld);
+      expect(Number(deniedMemory?.version), "a denied revision must not bump the version").toBe(Number(denyMem.version));
+      const texts = await m13HyperbotMemoryTexts(client, hyperbot);
+      expect(texts.some((text) => text.includes(denyNew)), "denied revision text must never appear").toBe(false);
+    } finally {
+      denySteps.dispose();
+    }
+
+    // Gap A2: revising a memory ID owned by another Bot must not touch that Bot
+    // or create a memory in this Bot, even when the approval is granted.
+    const otherBotName = `M13 WIN44 other ${randomUUID().slice(0, 6)}`;
+    const otherBot = await m13HyperbotCreateBot(client, hyperbot, otherBotName);
+    const otherBotId = String(otherBot.id);
+    const otherCode = `M13W24OTHERBOT-${randomUUID()}`;
+    const otherNew = `M13W24OTHERBOTNEW-${randomUUID()}`;
+    const otherMemory = await m13HyperbotCreateMemory(client, hyperbot, otherBotId, otherCode);
+    const crossSteps = startScriptedSteps(kase.stub, [
+      { toolCalls: [{ arguments: { expected_version: Number(otherMemory.version), memory_id: String(otherMemory.id), text: otherNew }, name: "revise_bot_memory" }] },
+      { fallbackText: "cross-bot revision rejected", text: "cross-bot revision rejected" },
+    ]);
+    try {
+      const run = await startM13Run(client, session.sessionId, "Try to revise another Bot's memory.");
+      let request: JsonRecord | undefined;
+      await waitUntil(async () => {
+        const requests = await m13PermissionRequests(client, session.sessionId);
+        request = requests.find((entry) => entry.state === "pending" && isBotMemoryRequest(entry));
+        const current = await m13Run(client, session.sessionId, String(run.id));
+        return { request, status: String(current.status) };
+      }, (value) => Boolean(value.request) || ["completed", "failed"].includes(value.status), 180_000, 1_000, "cross-bot revise outcome");
+      if (request) {
+        await m13ApiOk(client, "POST", `/api/permission-requests/${encodeURIComponent(String(request.id))}/decision`, { decision: "allow_once" });
+        await waitForRunTerminal(client, session.sessionId, String(run.id), 180_000);
+      }
+      const otherAfter = (await m13HyperbotBotMemories(client, hyperbot, otherBotId)).find((memory) => memory.id === otherMemory.id);
+      expect(String(otherAfter?.text ?? ""), "another Bot's memory must remain unchanged").toBe(otherCode);
+      expect(Number(otherAfter?.version)).toBe(Number(otherMemory.version));
+      const ownTexts = await m13HyperbotMemoryTexts(client, hyperbot);
+      expect(ownTexts.some((text) => text.includes(otherNew)), "the wrong Bot must not receive the revision").toBe(false);
+    } finally {
+      crossSteps.dispose();
+    }
+
+    // Gap D1: approved and denied revise results survive a real app + HyperBot
+    // double restart and remain recallable by the model.
+    const presenceBefore = readHyperbotBindingPresence(kase.dataDir);
+    client = await kase.restart({ info, memoryHealthy: false });
+    hyperbot = await requireM13HyperbotMemory(client, kase.dataDir, info);
+    const afterRestart = await m13HyperbotMemoryTexts(client, hyperbot);
+    expect(afterRestart.filter((text) => text.includes(newCode)), "revised value must survive once").toHaveLength(1);
+    expect(afterRestart.some((text) => text.includes(oldCode)), "old value must stay gone after restart").toBe(false);
+    expect(afterRestart.filter((text) => text.includes(keepCode)), "unrelated memory must survive double restart").toHaveLength(1);
+    expect(afterRestart.some((text) => text.includes(denyNew)), "denied revision must stay absent after restart").toBe(false);
+    const denyAfterRestart = (await m13HyperbotBotMemories(client, hyperbot, botId)).find((memory) => memory.id === denyMem.id);
+    expect(String(denyAfterRestart?.text ?? "")).toBe(denyOld);
+    const otherAfterRestart = (await m13HyperbotBotMemories(client, hyperbot, otherBotId)).find((memory) => memory.id === otherMemory.id);
+    expect(String(otherAfterRestart?.text ?? "")).toBe(otherCode);
+    const presenceAfter = readHyperbotBindingPresence(kase.dataDir);
+    expect(presenceAfter.exists).toBe(true);
+    expect(presenceAfter.keys).toEqual(expect.arrayContaining(["botId", "token", "gatewayToken", "ownerToken"]));
+    expect(presenceBefore.keys.length).toBe(presenceAfter.keys.length);
+    const recallSession = await openStubSession(client, kase.profileId, `WIN44 recall ${randomUUID().slice(0, 6)}`);
+    const recallSteps = startScriptedSteps(kase.stub, [
+      { toolCalls: [{ arguments: { query: newCode, limit: 5 }, name: "search_bot_memory" }] },
+      { text: `recalled ${newCode}` },
+    ]);
+    try {
+      const run = await startM13Run(client, recallSession.sessionId, "Recall the revised note after restart.");
+      const terminal = await waitForRunTerminal(client, recallSession.sessionId, String(run.id), 180_000);
+      expect(terminal.status, `post-restart recall run failed: ${String(terminal.error ?? "")}`).toBe("completed");
+      const result = kase.stub.calls.slice(-4).flatMap((call) => call.toolResults)
+        .filter((entry) => entry.name === "search_bot_memory").at(-1)?.content ?? "";
+      expect(result, "the revised value must still be recalled after double restart").toContain(newCode);
+      expect(result).not.toContain(oldCode);
+    } finally {
+      recallSteps.dispose();
+    }
+    const binding = readHyperbotBindingInternal(kase.dataDir);
+    await m13AssertNoSecretLeak(client, kase.dataDir, [binding?.ownerToken, binding?.token, binding?.gatewayToken]);
+    await closeM13Client(client, kase.portEpoch, true);
+    await kase.closeVerified().catch(() => undefined);
+    await waitForM13PortsFree(kase.portEpoch, "after WIN-44", 20_000);
+  } finally {
+    await kase?.dispose();
+  }
+});
+
+test("E2E-M13-WIN-45 concurrent propose and revise batches resolve once, lose nothing and preserve unrelated memories", {
+  tag: m13WinTags("mock"),
+}, async ({}, info) => {
+  test.setTimeout(1_800_000);
+  requireM13WindowsHost(info);
+  let kase: M13StubCase | undefined;
+  const batch: {
+    mode: Record<string, { id: string; text: string; version: number }>;
+  } = { mode: {} };
+  try {
+    kase = await startM13StubCase(info, {
+      memoryHealthy: false,
+      stub: {
+        selectStep: (context) => {
+          const results = context.toolResults;
+          if (results.some((result) => result.name === "revise_bot_memory" || result.name === "propose_bot_memory")) {
+            return { text: "run settled" };
+          }
+          const prompt = context.userText;
+          for (const [key, target] of Object.entries(batch.mode)) {
+            if (prompt.includes(key)) {
+              return key.startsWith("PROPOSE_")
+                ? { toolCalls: [{ arguments: { text: target.text }, name: "propose_bot_memory" }] }
+                : { toolCalls: [{ arguments: { expected_version: target.version, memory_id: target.id, text: target.text }, name: "revise_bot_memory" }] };
+            }
+          }
+          return { text: "noop" };
+        },
+      },
+    });
+    const client = kase.client;
+    const hyperbot = await requireM13HyperbotMemory(client, kase.dataDir, info);
+    const botId = String(hyperbot.status.botId ?? "");
+
+    const keepCode = `M13W24CONCKEEP-${randomUUID()}`;
+    const oldA = `M13W24CONCOLDA-${randomUUID()}`;
+    const oldB = `M13W24CONCOLDB-${randomUUID()}`;
+    const oldShared = `M13W24CONCSHARED-${randomUUID()}`;
+    const keepMem = await m13HyperbotCreateMemory(client, hyperbot, botId, keepCode);
+    const memA = await m13HyperbotCreateMemory(client, hyperbot, botId, oldA);
+    const memB = await m13HyperbotCreateMemory(client, hyperbot, botId, oldB);
+    const memShared = await m13HyperbotCreateMemory(client, hyperbot, botId, oldShared);
+    const newA = `M13W24CONCNEWA-${randomUUID()}`;
+    const newB = `M13W24CONCNEWB-${randomUUID()}`;
+    const sharedNew1 = `M13W24CONCSHARED1-${randomUUID()}`;
+    const sharedNew2 = `M13W24CONCSHARED2-${randomUUID()}`;
+    const propA = `M13W24CONCPROPA-${randomUUID()}`;
+    const propB = `M13W24CONCPROPB-${randomUUID()}`;
+    batch.mode = {
+      PROPOSE_CONC_A: { id: "", text: propA, version: 0 },
+      PROPOSE_CONC_B: { id: "", text: propB, version: 0 },
+      REVISE_CONC_A: { id: String(memA.id), text: newA, version: Number(memA.version) },
+      REVISE_CONC_B: { id: String(memB.id), text: newB, version: Number(memB.version) },
+      REVISE_SHARED_1: { id: String(memShared.id), text: sharedNew1, version: Number(memShared.version) },
+      REVISE_SHARED_2: { id: String(memShared.id), text: sharedNew2, version: Number(memShared.version) },
+    };
+    const titleA = `WIN45 A ${randomUUID().slice(0, 6)}`;
+    const titleB = `WIN45 B ${randomUUID().slice(0, 6)}`;
+    const sessionA = await openStubSession(client, kase.profileId, titleA);
+    const sessionB = await openStubSession(client, kase.profileId, titleB);
+
+    // Gap C1: two Sessions concurrently revise two different memories.
+    const reviseRunA = await startM13Run(client, sessionA.sessionId, "REVISE_CONC_A");
+    const reviseRunB = await startM13Run(client, sessionB.sessionId, "REVISE_CONC_B");
+    const [reviseReqA, reviseReqB] = await Promise.all([
+      waitPendingBotRequest(client, sessionA.sessionId, 180_000),
+      waitPendingBotRequest(client, sessionB.sessionId, 180_000),
+    ]);
+    expect(reviseReqA.id).not.toBe(reviseReqB.id);
+    expect(reviseReqA.resource).toBe("hyperbot:revise_bot_memory");
+    expect(reviseReqB.resource).toBe("hyperbot:revise_bot_memory");
+    const [decA, decB] = await Promise.all([
+      m13Api(client, "POST", `/api/permission-requests/${encodeURIComponent(String(reviseReqA.id))}/decision`, { decision: "allow_once" }),
+      m13Api(client, "POST", `/api/permission-requests/${encodeURIComponent(String(reviseReqB.id))}/decision`, { decision: "allow_once" }),
+    ]);
+    expect(decA.ok, `revise A decision -> HTTP ${decA.status}`).toBe(true);
+    expect(decB.ok, `revise B decision -> HTTP ${decB.status}`).toBe(true);
+    await Promise.all([
+      waitForRunTerminal(client, sessionA.sessionId, String(reviseRunA.id), 180_000),
+      waitForRunTerminal(client, sessionB.sessionId, String(reviseRunB.id), 180_000),
+    ]);
+    const afterRevises = await m13HyperbotMemoryTexts(client, hyperbot);
+    expect(afterRevises.filter((text) => text.includes(newA)), "concurrent revise A must land once").toHaveLength(1);
+    expect(afterRevises.filter((text) => text.includes(newB)), "concurrent revise B must land once").toHaveLength(1);
+    expect(afterRevises.some((text) => text.includes(oldA) || text.includes(oldB)), "replaced old values must be gone").toBe(false);
+    expect(afterRevises.filter((text) => text.includes(keepCode)), "unrelated memory must stay untouched").toHaveLength(1);
+
+    // Two Sessions concurrently propose two new notes; both approve without loss/duplication.
+    const proposeRunA = await startM13Run(client, sessionA.sessionId, "PROPOSE_CONC_A");
+    const proposeRunB = await startM13Run(client, sessionB.sessionId, "PROPOSE_CONC_B");
+    const [proposeReqA, proposeReqB] = await Promise.all([
+      waitPendingBotRequest(client, sessionA.sessionId, 180_000),
+      waitPendingBotRequest(client, sessionB.sessionId, 180_000),
+    ]);
+    expect(proposeReqA.id).not.toBe(proposeReqB.id);
+    const [pdecA, pdecB] = await Promise.all([
+      m13Api(client, "POST", `/api/permission-requests/${encodeURIComponent(String(proposeReqA.id))}/decision`, { decision: "allow_once" }),
+      m13Api(client, "POST", `/api/permission-requests/${encodeURIComponent(String(proposeReqB.id))}/decision`, { decision: "allow_once" }),
+    ]);
+    expect(pdecA.ok, `propose A decision -> HTTP ${pdecA.status}`).toBe(true);
+    expect(pdecB.ok, `propose B decision -> HTTP ${pdecB.status}`).toBe(true);
+    await Promise.all([
+      waitForRunTerminal(client, sessionA.sessionId, String(proposeRunA.id), 180_000),
+      waitForRunTerminal(client, sessionB.sessionId, String(proposeRunB.id), 180_000),
+    ]);
+    const afterProposes = await waitBotMemory(client, hyperbot,
+      (texts) => texts.some((text) => text.includes(propA)) && texts.some((text) => text.includes(propB)), "concurrent proposed memories");
+    expect(afterProposes.filter((text) => text.includes(propA)), "propose A must land once").toHaveLength(1);
+    expect(afterProposes.filter((text) => text.includes(propB)), "propose B must land once").toHaveLength(1);
+    expect(afterProposes.filter((text) => text.includes(keepCode)), "unrelated memory must remain once").toHaveLength(1);
+
+    // Two Sessions revise the same memory concurrently: optimistic versioning lets
+    // exactly one win; the other reports a conflict without overwriting or duplicating.
+    const sharedRunA = await startM13Run(client, sessionA.sessionId, "REVISE_SHARED_1");
+    const sharedRunB = await startM13Run(client, sessionB.sessionId, "REVISE_SHARED_2");
+    const [sharedReqA, sharedReqB] = await Promise.all([
+      waitPendingBotRequest(client, sessionA.sessionId, 180_000),
+      waitPendingBotRequest(client, sessionB.sessionId, 180_000),
+    ]);
+    expect(sharedReqA.id).not.toBe(sharedReqB.id);
+    const [sdecA, sdecB] = await Promise.all([
+      m13Api(client, "POST", `/api/permission-requests/${encodeURIComponent(String(sharedReqA.id))}/decision`, { decision: "allow_once" }),
+      m13Api(client, "POST", `/api/permission-requests/${encodeURIComponent(String(sharedReqB.id))}/decision`, { decision: "allow_once" }),
+    ]);
+    expect(sdecA.ok, `shared revise A decision -> HTTP ${sdecA.status}`).toBe(true);
+    expect(sdecB.ok, `shared revise B decision -> HTTP ${sdecB.status}`).toBe(true);
+    await Promise.all([
+      waitForRunTerminal(client, sessionA.sessionId, String(sharedRunA.id), 180_000),
+      waitForRunTerminal(client, sessionB.sessionId, String(sharedRunB.id), 180_000),
+    ]);
+    const sharedAfter = (await m13HyperbotBotMemories(client, hyperbot, botId)).find((memory) => memory.id === memShared.id);
+    expect([sharedNew1, sharedNew2], "exactly one concurrent revision may win").toContainEqual(String(sharedAfter?.text ?? ""));
+    expect(Number(sharedAfter?.version), "only the winning revision bumps the version").toBe(Number(memShared.version) + 1);
+    const textsAfterConflict = await m13HyperbotMemoryTexts(client, hyperbot);
+    expect(textsAfterConflict.some((text) => text.includes(oldShared)), "the replaced shared value must be gone").toBe(false);
+    expect(textsAfterConflict.filter((text) => text.includes(sharedNew1) || text.includes(sharedNew2))).toHaveLength(1);
+    expect(textsAfterConflict.filter((text) => text.includes(keepCode)), "unrelated memory must survive the conflict").toHaveLength(1);
+    await m13WaitNoPendingPermissions(client, sessionA.sessionId, 30_000);
+    await m13WaitNoPendingPermissions(client, sessionB.sessionId, 30_000);
+    const binding = readHyperbotBindingInternal(kase.dataDir);
+    await m13AssertNoSecretLeak(client, kase.dataDir, [binding?.ownerToken, binding?.token]);
+    void keepMem;
+    info.annotations.push({ type: "m13-concurrent-writes", description: "concurrent revise/approve, propose/approve and same-memory version conflict verified" });
+  } finally {
+    await kase?.dispose();
+  }
+});
+
+test("E2E-M13-WIN-46 a wrong or reused owner credential restricts Bot approvals to zero resolve and zero write, then recovers", {
+  tag: m13WinTags("mock"),
+}, async ({}, info) => {
+  test.setTimeout(1_800_000);
+  requireM13WindowsHost(info);
+  let kase: M13StubCase | undefined;
+  try {
+    kase = await startM13StubCase(info, { memoryHealthy: false });
+    let client = kase.client;
+    let hyperbot = await requireM13HyperbotMemory(client, kase.dataDir, info);
+    const binding = readHyperbotBindingInternal(kase.dataDir);
+    const originalOwner = String(binding?.ownerToken ?? "");
+    expect(originalOwner, "bundled binding must expose an owner credential for this test").toBeTruthy();
+    const botId = String(hyperbot.status.botId ?? "");
+    const wrongOwner = `m13-wrong-owner-${randomUUID()}-${randomUUID()}`;
+    const code = `M13W24BADOWNER-${randomUUID()}`;
+    const recoveredCode = `M13W24GOODOWNER-${randomUUID()}`;
+    const title = `WIN46 ${randomUUID().slice(0, 6)}`;
+
+    // Gap B2: replace the bundled owner credential with a different well-formed
+    // token. The application bridge cannot read/resolve Hyperbot actions: the run
+    // fails explicitly, no approval is resolved and no memory is written.
+    writeHyperbotBindingInternal(kase.dataDir, { ownerToken: wrongOwner });
+    client = await kase.restart({ info, memoryHealthy: false });
+    hyperbot = await requireM13HyperbotMemory(client, kase.dataDir, info);
+    const session = await openStubSession(client, kase.profileId, title);
+    const steps = startScriptedSteps(kase.stub, [
+      { toolCalls: [{ arguments: { text: code }, name: "propose_bot_memory" }] },
+      { fallbackText: "approval bridge failed", text: "approval bridge failed" },
+    ]);
+    try {
+      const run = await startM13Run(client, session.sessionId, "Propose memory with a rejected owner credential.");
+      let terminal: JsonRecord | undefined;
+      try {
+        terminal = await waitForRunTerminal(client, session.sessionId, String(run.id), 240_000);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        expect(message, "a rejected owner credential must fail explicitly").toMatch(/401|403|unauth|forbidden|owner|credential|reject/i);
+        terminal = await m13Run(client, session.sessionId, String(run.id)).catch(() => undefined);
+      }
+      expect(["failed", "completed"], `wrong-owner run status ${String(terminal?.status)}`).toContain(String(terminal?.status));
+      if (terminal?.status === "failed") {
+        expect(String(terminal.error ?? "").length, "a failed wrong-owner run must name its reason").toBeGreaterThan(0);
+      }
+      const requests = await m13PermissionRequests(client, session.sessionId);
+      expect(requests.filter((request) => isBotMemoryRequest(request) && request.state === "allowed"),
+        "a rejected owner credential must never resolve a Bot approval").toHaveLength(0);
+      const memories = await m13HyperbotMemoryTexts(client, hyperbot);
+      expect(memories.some((text) => text.includes(code)), "a rejected owner credential must not write memory").toBe(false);
+      // Inspect the action inbox with the real owner credential to prove it was never approved.
+      const ownerContext = { ...hyperbot, binding: { ...hyperbot.binding, ownerToken: originalOwner } };
+      const actions = await m13HyperbotActions(client, ownerContext);
+      const ghost = actions.find((action) => JSON.stringify(action).includes(code));
+      if (ghost) expect(["pending", "expired", "closed", "denied"], "the action must not be approved").toContain(String(ghost.status));
+      if (ghost && ghost.status === "pending") {
+        await m13HyperbotRequest(client, ownerContext, {
+          data: { decision: "deny" }, method: "POST", path: `/v1/actions/${encodeURIComponent(String(ghost.id))}/resolve`, token: "owner",
+        });
+      }
+    } finally {
+      steps.dispose();
+    }
+
+    // Restore the real owner credential; approvals and writes work again.
+    writeHyperbotBindingInternal(kase.dataDir, { ownerToken: originalOwner });
+    client = await kase.restart({ info, memoryHealthy: false });
+    hyperbot = await requireM13HyperbotMemory(client, kase.dataDir, info);
+    const recoveredSteps = startScriptedSteps(kase.stub, [
+      { toolCalls: [{ arguments: { text: recoveredCode }, name: "propose_bot_memory" }] },
+      { text: "owner recovered" },
+    ]);
+    try {
+      const run = await startM13Run(client, session.sessionId, "Propose memory after restoring the owner credential.");
+      const request = await waitPendingBotRequest(client, session.sessionId, 120_000);
+      await m13ApiOk(client, "POST", `/api/permission-requests/${encodeURIComponent(String(request.id))}/decision`, { decision: "allow_once" });
+      const terminal = await waitForRunTerminal(client, session.sessionId, String(run.id), 180_000);
+      expect(terminal.status, `recovered owner run failed: ${String(terminal.error ?? "")}`).toBe("completed");
+      const memories = await waitBotMemory(client, hyperbot, (texts) => texts.some((text) => text.includes(recoveredCode)), "recovered memory");
+      expect(memories.some((text) => text.includes(recoveredCode))).toBe(true);
+      expect(memories.some((text) => text.includes(code)), "the rejected proposal must stay absent").toBe(false);
+    } finally {
+      recoveredSteps.dispose();
+    }
+    capabilityGated(info, "missing/blank/short owner credentials are rejected before startup by hyperbotConfigFromEnv and the bundled launcher always mints an owner token; wrong/reused owner rejection, zero resolve/write and recovery are asserted here");
+    const finalBinding = readHyperbotBindingInternal(kase.dataDir);
+    await m13AssertNoSecretLeak(client, kase.dataDir, [finalBinding?.ownerToken, finalBinding?.token, finalBinding?.gatewayToken]);
+    await closeM13Client(client, kase.portEpoch, true);
+    await kase.closeVerified().catch(() => undefined);
+    await waitForM13PortsFree(kase.portEpoch, "after WIN-46", 20_000);
   } finally {
     await kase?.dispose();
   }

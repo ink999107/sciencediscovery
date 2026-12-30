@@ -403,7 +403,7 @@ async function run() {
     const m14Expected = 18;
     const m14Summary = opts.m14 && report ? summarizeReportTests(report) : undefined;
     const m13Summary = opts.m13 && report ? summarizeReportTests(report) : undefined;
-    const expected = opts.m13 ? 46 : opts.m14 ? m14Expected : opts.drb59 || opts.gaia ? 1 : opts.biomni ? 0
+    const expected = opts.m13 ? 50 : opts.m14 ? m14Expected : opts.drb59 || opts.gaia ? 1 : opts.biomni ? 0
       : opts.tier === "l5" ? (process.platform === "win32" ? 4 : 6)
         : process.platform === "win32" ? 19 : 2;
     const m13Passed = Boolean(report && report.stats?.expected === expected && report.stats?.unexpected === 0
