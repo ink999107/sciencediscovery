@@ -629,8 +629,8 @@ test("E2E-M13-WIN-32 model faults fail cleanly without fake green, Quick works w
   test.setTimeout(1_800_000);
   requireM13WindowsHost(info);
   let kase: M13StubCase | undefined;
-  let faultStub: ScriptedOpenAiStub | undefined;
-  let faultProfileId = "";
+  const faultStubs: ScriptedOpenAiStub[] = [];
+  const faultProfileIds: string[] = [];
   try {
     kase = await startM13StubCase(info, { memoryHealthy: true });
     let client = kase.client;
@@ -641,21 +641,33 @@ test("E2E-M13-WIN-32 model faults fail cleanly without fake green, Quick works w
       client, reportContent: "# WIN32 report\n\nThe measured value was 39.7% [evidence1].\n",
       reportName: "win32-report.md", sessionId: session.sessionId, stub: kase.stub,
     });
-    faultStub = await startScriptedOpenAiStub({ replyText: "faulty review output" });
-    faultProfileId = await m13CreateStubModelProfile(client, faultStub, "M13 WIN32 fault review model");
-    await replaceSessionSettings(client, session.sessionId, { modelId: faultProfileId, reviewModelId: faultProfileId });
-
-    const failed = await manualReviewAndWait(client, session.sessionId, { timeoutMs: 300_000 });
-    expect(["failed", "completed"]).toContain(String(failed.task.status));
-    if (failed.task.status === "failed") {
-      expect(String(failed.task.errorSummary ?? "").length).toBeGreaterThan(0);
-    } else {
-      const deepReviews = failed.reviews.filter((review) => review.reviewLevel === "deep");
-      expect(deepReviews.length).toBeGreaterThanOrEqual(1);
-      for (const review of deepReviews) {
-        expect(review.smartStatus, "faulty Deep review output must stay inconclusive rather than a clean semantic pass").not.toBe("completed");
-        expect(String(review.smartDetail?.code ?? "")).toMatch(/INCONCLUSIVE|INVALID|FAILED|ERROR/u);
+    // Gap F4: malformed output plus HTTP 429/500 model faults fail explicitly,
+    // never render a green verdict and keep the Session usable for Quick.
+    const faultModes: Array<{ label: string; options: Parameters<typeof startScriptedOpenAiStub>[0] }> = [
+      { label: "malformed", options: { replyText: "faulty review output" } },
+      { label: "429", options: { fault: { httpStatus: 429 } } },
+      { label: "500", options: { fault: { httpStatus: 500 } } },
+    ];
+    for (const mode of faultModes) {
+      const stub = await startScriptedOpenAiStub(mode.options);
+      faultStubs.push(stub);
+      const profileId = await m13CreateStubModelProfile(client, stub, `M13 WIN32 fault ${mode.label} model`);
+      faultProfileIds.push(profileId);
+      await replaceSessionSettings(client, session.sessionId, { modelId: profileId, reviewModelId: profileId });
+      await m13PutSessionReviewerSettings(client, session.sessionId, { automaticReviewEnabled: false, level: "deep" });
+      const failed = await manualReviewAndWait(client, session.sessionId, { timeoutMs: 300_000 });
+      expect(["failed", "completed"], `fault ${mode.label} task status ${String(failed.task.status)}`).toContain(String(failed.task.status));
+      if (failed.task.status === "failed") {
+        expect(String(failed.task.errorSummary ?? "").length, `fault ${mode.label} must name a reason`).toBeGreaterThan(0);
+      } else {
+        const deepReviews = failed.reviews.filter((review) => review.reviewLevel === "deep");
+        expect(deepReviews.length, `fault ${mode.label} must produce a Deep review record`).toBeGreaterThanOrEqual(1);
+        for (const review of deepReviews) {
+          expect(review.smartStatus, `fault ${mode.label} must stay inconclusive rather than a clean semantic pass`).not.toBe("completed");
+          expect(String(review.smartDetail?.code ?? "")).toMatch(/INCONCLUSIVE|INVALID|FAILED|ERROR/u);
+        }
       }
+      info.annotations.push({ type: "m13-win32-fault", description: `${mode.label}: task=${String(failed.task.status)} reason=${String(failed.task.errorSummary ?? "").slice(0, 100)}` });
     }
     // Restore the scripted main model before the post-review chat turn.
     await replaceSessionSettings(client, session.sessionId, { modelId: kase.profileId, reviewModelId: kase.profileId });
@@ -704,10 +716,10 @@ test("E2E-M13-WIN-32 model faults fail cleanly without fake green, Quick works w
     }
     const stopped = await m13CancelReview(client, session.sessionId);
     expect([200, 409], "cancel with no active review is controlled").toContain(stopped.status);
-    capabilityGated(info, "HTTP 429/timeout variants of the review model share the same failure path; deterministic red-card rendering is covered by auxiliary E2E-M13-55");
+    capabilityGated(info, "a real slow-model timeout cannot be shortened without product-provided review timeout hooks; malformed/429/500, no-fake-green, Quick recovery and restart queue safety are asserted");
   } finally {
-    if (faultStub) await faultStub.stop().catch(() => undefined);
-    if (kase && faultProfileId) await m13DeleteModelProfile(kase.client, faultProfileId).catch(() => undefined);
+    for (const stub of faultStubs) await stub.stop().catch(() => undefined);
+    if (kase) for (const profileId of faultProfileIds) await m13DeleteModelProfile(kase.client, profileId).catch(() => undefined);
     await kase?.dispose();
   }
 });

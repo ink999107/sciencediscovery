@@ -209,13 +209,17 @@ test("E2E-M13-WIN-35 multi-artifact review cards, citation sources, version filt
     await m13PutSessionReviewerSettings(client, session.sessionId, { automaticReviewEnabled: false, level: "quick" });
     const cited = await seedArtifactCitedReport(client, reportStub, session.sessionId, "win35-report.md");
     const second = await seedReport(client, { stub: reportStub }, session.sessionId, "win35-appendix2.md");
+    // Gap Z4: a format-legal but content-wrong / unsupported report must still be
+    // reviewed structurally at Quick without claiming content correctness.
+    const unsupported = await seedReport(client, { stub: reportStub }, session.sessionId, "win35-unsupported.md",
+      "# Unsupported report\n\nThe measured value was 99.9% [1] and the method is proven effective.\n\n[1] Fabricated et al. (2024). PMID: 99999999\n");
 
     // Quick review: structure/format only; never semantic content proof.
     const quick = await manualReviewAndWait(client, session.sessionId, { timeoutMs: 240_000 });
     expect(quick.task.status, `Quick review failed: ${String(quick.task.errorSummary ?? "")}`).toBe("completed");
     expect(quick.task.reviewLevel).toBe("quick");
     const quickReviews = quick.reviews.filter((review) => review.reviewLevel === "quick");
-    expect(quickReviews.length, "Quick review must cover every report artifact").toBeGreaterThanOrEqual(2);
+    expect(quickReviews.length, "Quick review must cover every report artifact").toBeGreaterThanOrEqual(3);
     for (const review of quickReviews) {
       expect(Array.isArray(review.checks) ? review.checks : []).not.toContain("semantics");
       expect(review.artifactVersionId).toBeTruthy();
@@ -226,6 +230,13 @@ test("E2E-M13-WIN-35 multi-artifact review cards, citation sources, version filt
     expect(citedQuick?.artifactContentHash).toBe(cited.version.content?.hash);
     const secondQuick = quickReviews.find((review) => review.artifactVersionId === second.version.id);
     expect(secondQuick?.artifactContentHash).toBe(second.version.content?.hash);
+    const unsupportedQuick = quickReviews.find((review) => review.artifactVersionId === unsupported.version.id);
+    expect(unsupportedQuick, "the structurally valid unsupported report must have a Quick review record").toBeTruthy();
+    expect(unsupportedQuick?.artifactContentHash).toBe(unsupported.version.content?.hash);
+    expect(Array.isArray(unsupportedQuick?.checks) ? unsupportedQuick!.checks : [], "Quick must not claim semantic checks")
+      .not.toContain("semantics");
+    expect(JSON.stringify(unsupportedQuick ?? {}), "Quick must not mark unsupported content as SUPPORTED")
+      .not.toMatch(/SUPPORTED|内容正确|已证实|内容全部正确/u);
 
     // UI: multi-artifact card with sections, version-bound artifact dialog review tab and source reference.
     await openSessionInUi(client, title);
@@ -337,9 +348,25 @@ test("E2E-M13-WIN-36 v1→v2 staleness, re-review, same-version/hash reuse, fail
     await expect(card.locator(".review-banner.is-stale")).toBeVisible({ timeout: 30_000 });
     await expect(card.locator(".review-rerun").first()).toBeEnabled();
 
-    // Re-review binds a new record to v2 while v1 stays historical.
-    const rerun = await manualReviewAndWait(client, session.sessionId, { timeoutMs: 240_000 });
-    expect(rerun.task.status).toBe("completed");
+    // Gap B5: click the review card's own re-review button (not only the API)
+    // and wait for the durable task it creates to complete.
+    const taskIdsBeforeUiRerun = new Set((await m13AuditTasks(client, session.sessionId)).map((task) => String(task.id)));
+    await card.locator(".review-rerun").first().click();
+    let uiRerunTask: JsonRecord | undefined;
+    await waitUntil(async () => {
+      const tasks = await m13AuditTasks(client, session.sessionId);
+      uiRerunTask = tasks.find((task) => task.origin === "manual" && !taskIdsBeforeUiRerun.has(String(task.id)));
+      return uiRerunTask;
+    }, (value) => Boolean(value), 90_000, 1_000, "UI re-review button did not create a manual review task");
+    const rerunTerminal = await m13WaitAuditTaskTerminal(client, session.sessionId,
+      (task) => task.id === uiRerunTask!.id, 240_000, "UI re-review task");
+    const rerunReviewIds = new Set((Array.isArray(rerunTerminal.reviewIds) ? rerunTerminal.reviewIds as string[] : []).map(String));
+    const rerunReviews = await m13Reviews(client, session.sessionId);
+    const rerun = {
+      reviews: rerunReviewIds.size ? rerunReviews.filter((review) => rerunReviewIds.has(String(review.id))) : rerunReviews,
+      task: rerunTerminal,
+    };
+    expect(rerun.task.status, `UI re-review failed: ${String(rerun.task.errorSummary ?? "")}`).toBe("completed");
     const reviewsAfterRerun = await m13Reviews(client, session.sessionId);
     const reviewV2 = reviewsAfterRerun.find((review) => review.artifactVersionId === v2.version.id && review.stale !== true);
     expect(reviewV2).toBeTruthy();
